@@ -55,6 +55,7 @@
     "pretest": "node scripts/clean.mjs build-test && tsc -p tsconfig.test.json",
     "test": "node scripts/run-tests.mjs build-test/test",
     "test:contract": "node scripts/clean.mjs build-test && tsc -p tsconfig.test.json && node scripts/run-tests.mjs build-test/contract",
+    "prepare": "npm run build",
     "prepack": "npm run build"
   },
   "publishConfig": {
