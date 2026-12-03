@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
     inputs:
       contract_url:
@@ -49,3 +51,22 @@ jobs:
         env:
           EXPONENTIAL_CONTRACT_URL: ${{ inputs.contract_url }}
           EXPONENTIAL_CONTRACT_KEY: ${{ secrets.EXPONENTIAL_CONTRACT_KEY }}
+
+  contract-demo:
+    name: contract tests against a demo site (SQLite, container)
+    if: github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.contract_url == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start the demo site
+        run: scripts/demo-site.sh >> "$GITHUB_ENV"
+      - run: npm run test:contract
+      - name: The site's log when something failed
+        if: failure()
+        run: docker logs --tail 200 exp-contract-demo || true
