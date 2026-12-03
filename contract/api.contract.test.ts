@@ -50,10 +50,18 @@ test('errors carry their stable codes', { skip }, async () => {
   await assert.rejects(client().request('{ node { id } }'), (error: unknown) => error instanceof ExponentialGraphQLError && error.hasCode('BAD_USER_INPUT'));
 });
 
-test('contentClasses describe the schema for a signed-in request', { skip: skip || (key ? false : 'EXPONENTIAL_CONTRACT_KEY is not set') }, async () => {
-  const data = await client(true).request<{ contentClasses: { identifier: string; typeName: string; fields: { identifier: string; datatype: string }[] }[] }>(
-    '{ contentClasses { identifier typeName fields { identifier datatype } } }',
-  );
+test('contentClasses describe the schema for a signed-in request', { skip: skip || (key ? false : 'EXPONENTIAL_CONTRACT_KEY is not set') }, async (t) => {
+  let data: { contentClasses: { identifier: string; typeName: string; fields: { identifier: string; datatype: string }[] }[] };
+  try {
+    data = await client(true).request<{ contentClasses: { identifier: string; typeName: string; fields: { identifier: string; datatype: string }[] }[] }>('{ contentClasses { identifier typeName fields { identifier datatype } } }');
+  } catch (error) {
+    // a kernel from before 2026-12-03 has no contentClasses: nothing to check there
+    if (error instanceof ExponentialGraphQLError && error.hasCode('VALIDATION')) {
+      t.skip('the site\'s kernel has no contentClasses yet');
+      return;
+    }
+    throw error;
+  }
   assert.ok(data.contentClasses.length > 0);
   assert.ok(data.contentClasses.every((c) => c.typeName.length > 0));
 });
