@@ -240,3 +240,20 @@ test('with() makes a client for another siteaccess', async () => {
   await client.request('{ a }');
   assert.equal((calls[0]?.init.headers as Record<string, string>)['X-Siteaccess'], 'ger');
 });
+
+test('files in the variables go out as a multipart request', async () => {
+  const { fetch, calls } = fakeFetch([json({ data: { m0: { status: 'PUBLISHED' } } })]);
+  const client = createClient({ url: 'https://example.com', fetch });
+  const file = new File([new Uint8Array([1, 2, 3])], 'harbour.jpg', { type: 'image/jpeg' });
+  await client.request('mutation ($f: Upload!, $fields: [FieldInput!]!) { a }', { f: file, fields: [{ identifier: 'image', upload: file }, { identifier: 'name', value: 'x' }] });
+  const init = calls[0]?.init;
+  assert.ok(init?.body instanceof FormData);
+  const headers = init.headers as Record<string, string>;
+  assert.equal(headers['Content-Type'], undefined, 'fetch sets the boundary');
+  const form = init.body as FormData;
+  assert.deepEqual(JSON.parse(String(form.get('operations'))).variables, { f: null, fields: [{ identifier: 'image', upload: null }, { identifier: 'name', value: 'x' }] });
+  assert.deepEqual(JSON.parse(String(form.get('map'))), { 0: ['variables.f'], 1: ['variables.fields.0.upload'] });
+  const sent = form.get('0') as File;
+  assert.equal(sent.name, 'harbour.jpg');
+  assert.equal(sent.size, 3);
+});

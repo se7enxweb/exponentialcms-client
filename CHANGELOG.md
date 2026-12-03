@@ -8,4 +8,6 @@
   limit headers of the answer; `persisted()` runs persisted queries by name or SHA-256.
 - Added: typed errors with the server's stable codes; the request shield's browser check is reported as such.
 - Added: `subscribe()` over Server-Sent Events (graphql-sse) with `Last-Event-ID` resumption.
+- Added: files (Blob, File) in the variables of a mutation go out as a multipart request (GraphQL multipart
+  request specification), for `uploadImage` and file fields.
 - Added: `verifyWebhook()` and `signWebhook()` (HMAC-SHA-256 with Web Crypto), `tagsForEvent()`, `sdkEventName()`.

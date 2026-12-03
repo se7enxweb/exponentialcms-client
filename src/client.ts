@@ -19,6 +19,7 @@ import {
 } from './errors.js';
 import { backoffDelay, parseRetryAfter, resolveRetryOptions, sleep, type ResolvedRetryOptions, type RetryOptions } from './retry.js';
 import { readEventStream, type SubscribeOptions, type SubscriptionEvent } from './sse.js';
+import { extractFiles, multipartBody } from './uploads.js';
 
 /** A query text that carries the types of its answer and variables (see gql()). */
 export type TypedDocument<TData = unknown, TVariables = Record<string, unknown>> = string & {
@@ -48,7 +49,8 @@ export interface RequestContext {
   url: string;
   method: 'GET' | 'POST';
   headers: Record<string, string>;
-  body: string | undefined;
+  /** The body: JSON, or the multipart form of a request with files. */
+  body: string | FormData | undefined;
   attempt: number;
   operationName: string | undefined;
 }
@@ -432,7 +434,7 @@ export class ExponentialClient {
       ...(options.headers ?? {}),
     };
     let url = this.endpoint;
-    let payload: string | undefined;
+    let payload: string | FormData | undefined;
     if (method === 'GET') {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(body)) {
@@ -440,8 +442,14 @@ export class ExponentialClient {
       }
       url = `${url}?${params.toString()}`;
     } else {
-      headers['Content-Type'] = 'application/json';
-      payload = JSON.stringify(body);
+      const { clone, files } = extractFiles(body['variables']);
+      if (files.size > 0) {
+        // multipart: fetch sets the Content-Type with its boundary
+        payload = multipartBody({ ...body, variables: clone }, files);
+      } else {
+        headers['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body);
+      }
     }
     const context: RequestContext = {
       url,
