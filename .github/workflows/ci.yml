@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      contract_url:
+        description: 'An Exponential demo or test site to run the contract tests against (never a production site)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: lint, typecheck, test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm pack --dry-run
+
+  contract:
+    name: contract tests
+    if: github.event_name == 'workflow_dispatch' && inputs.contract_url != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:contract
+        env:
+          EXPONENTIAL_CONTRACT_URL: ${{ inputs.contract_url }}
+          EXPONENTIAL_CONTRACT_KEY: ${{ secrets.EXPONENTIAL_CONTRACT_KEY }}

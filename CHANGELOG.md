@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 (not released yet)
+
+- Added: `createClient()` with siteaccesses (`X-Siteaccess`), API keys, OAuth bearer tokens with refresh on 401,
+  timeouts, `AbortSignal`, retries with backoff that honor `Retry-After` (queries only, unless asked), middleware.
+- Added: `execute()` returns the data with the cache tags, schema hash, request id, response cache state and rate
+  limit headers of the answer; `persisted()` runs persisted queries by name or SHA-256.
+- Added: typed errors with the server's stable codes; the request shield's browser check is reported as such.
+- Added: `subscribe()` over Server-Sent Events (graphql-sse) with `Last-Event-ID` resumption.
+- Added: `verifyWebhook()` and `signWebhook()` (HMAC-SHA-256 with Web Crypto), `tagsForEvent()`, `sdkEventName()`.

@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import {
+  backoffDelay,
+  createClient,
+  parseCacheTags,
+  parseRetryAfter,
+  readEventStream,
+  sdkEventName,
+  signWebhook,
+  tagsForEvent,
+  verifyWebhook,
+  type FetchLike,
+} from '../src/index.js';
+import { resolveRetryOptions } from '../src/retry.js';
+
+test('parseRetryAfter reads seconds and HTTP dates', () => {
+  assert.equal(parseRetryAfter('120'), 120_000);
+  assert.equal(parseRetryAfter(' 0 '), 0);
+  const now = Date.parse('2026-12-03T10:00:00Z');
+  assert.equal(parseRetryAfter('Thu, 03 Dec 2026 10:00:30 GMT', now), 30_000);
+  assert.equal(parseRetryAfter('soon'), undefined);
+  assert.equal(parseRetryAfter(null), undefined);
+});
+
+test('backoffDelay grows exponentially under its cap, with jitter', () => {
+  const options = resolveRetryOptions({ baseDelayMs: 100, maxDelayMs: 1000 });
+  assert.equal(backoffDelay(1, options, () => 1), 100);
+  assert.equal(backoffDelay(3, options, () => 1), 400);
+  assert.equal(backoffDelay(10, options, () => 1), 1000);
+  assert.equal(backoffDelay(3, options, () => 0), 0);
+  assert.equal(resolveRetryOptions(false).attempts, 1);
+});
+
+test('parseCacheTags keeps tags only, once each', () => {
+  assert.deepEqual(parseCacheTags('ez-all c1 l2 c1, pl1 BAD x;y p2'), ['ez-all', 'c1', 'l2', 'pl1', 'p2']);
+  assert.deepEqual(parseCacheTags(null), []);
+});
+
+test('tagsForEvent names the object, its nodes and their parents', () => {
+  assert.deepEqual(
+    tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], mainNodeId: 868, parentNodeIds: [556] }).sort(),
+    ['c312', 'l556', 'l868', 'pl556'],
+  );
+  assert.deepEqual(tagsForEvent({ event: 'move', objectId: 5, nodeIds: [9], oldParentNodeId: 2, newParentNodeId: 3 }).sort(), [
+    'c5',
+    'l2',
+    'l3',
+    'l9',
+    'pl2',
+    'pl3',
+  ]);
+  assert.deepEqual(tagsForEvent({ event: 'clear' }), ['ez-all']);
+});
+
+test('sdkEventName maps the kinds of the journal', () => {
+  assert.equal(sdkEventName('publish'), 'content.published');
+  assert.equal(sdkEventName('update'), 'content.published');
+  assert.equal(sdkEventName('move'), 'node.moved');
+  assert.equal(sdkEventName('hide'), 'node.hidden');
+  assert.equal(sdkEventName('trash'), 'node.deleted');
+  assert.equal(sdkEventName('delete'), 'node.deleted');
+  assert.equal(sdkEventName('clear'), 'cache.cleared');
+  assert.equal(sdkEventName('shop.order.paid'), 'shop.order.paid');
+  assert.equal(sdkEventName('toString'), 'toString', 'no prototype key is a kind');
+});
+
+test('a webhook signature is the server\'s HMAC-SHA-256 over timestamp.body', async () => {
+  const secret = 'f3c1d2';
+  const body = '{"data":{"contentEvent":{"id":"1","event":"publish"}}}';
+  const timestamp = '1764756000';
+  const expected = 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
+  assert.equal(await signWebhook(secret, timestamp, body), expected);
+  const now = 1764756000 * 1000 + 10_000;
+  assert.deepEqual(await verifyWebhook({ secret, timestamp, signature: expected, body, now }), { ok: true });
+  assert.deepEqual(await verifyWebhook({ secret, timestamp, signature: expected, body: new TextEncoder().encode(body), now }), { ok: true });
+  assert.deepEqual(await verifyWebhook({ secret, timestamp, signature: expected, body: body + ' ', now }), { ok: false, reason: 'bad_signature' });
+  assert.deepEqual(await verifyWebhook({ secret, timestamp, signature: expected, body, now: now + 600_000 }), { ok: false, reason: 'stale_timestamp' });
+  assert.deepEqual(await verifyWebhook({ secret, timestamp: 'x', signature: expected, body, now }), { ok: false, reason: 'stale_timestamp' });
+  assert.deepEqual(await verifyWebhook({ secret, timestamp, signature: undefined, body, now }), { ok: false, reason: 'missing' });
+});
+
+function stream(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+}
+
+test('readEventStream splits events, joins data lines and skips comments', async () => {
+  const events = [];
+  for await (const event of readEventStream(stream([': subscribed\n\nevent: next\nid: 4.1\nda', 'ta: {"a":\ndata: 1}\n\n: heartbeat\r\n\r\nevent: complete\ndata:\n\n']))) {
+    events.push(event);
+  }
+  assert.deepEqual(events, [
+    { event: 'next', data: '{"a":\n1}', id: '4.1' },
+    { event: 'complete', data: '', id: '4.1' },
+  ]);
+});
+
+test('subscribe yields events and reconnects with Last-Event-ID', async () => {
+  const requests: Record<string, string>[] = [];
+  const bodies = [
+    'event: next\nid: 1.1\ndata: {"data":{"contentPublished":{"objectId":1}}}\n\n',
+    'event: next\nid: 1.2\ndata: {"data":{"contentPublished":{"objectId":2}}}\n\nevent: complete\ndata:\n\n',
+  ];
+  const fetch: FetchLike = async (_url, init) => {
+    requests.push(init.headers as Record<string, string>);
+    return new Response(stream([bodies.shift() ?? '']), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const client = createClient({ url: 'https://example.com', fetch });
+  const ids: number[] = [];
+  for await (const event of client.subscribe<{ contentPublished: { objectId: number } }>('subscription { contentPublished { objectId } }')) {
+    ids.push(event.data.contentPublished.objectId);
+  }
+  assert.deepEqual(ids, [1, 2]);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]?.['Last-Event-ID'], undefined);
+  assert.equal(requests[1]?.['Last-Event-ID'], '1.1');
+  assert.equal(requests[1]?.['Accept'], 'text/event-stream');
+});
