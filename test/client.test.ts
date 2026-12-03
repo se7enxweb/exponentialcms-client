@@ -257,3 +257,11 @@ test('files in the variables go out as a multipart request', async () => {
   assert.equal(sent.name, 'harbour.jpg');
   assert.equal(sent.size, 3);
 });
+
+test('a request without files stays JSON, a date keeps its JSON form', async () => {
+  const { fetch, calls } = fakeFetch([json({ data: {} })]);
+  const when = new Date('2026-12-03T10:00:00Z');
+  await createClient({ url: 'https://example.com', fetch }).request('mutation ($d: String) { a }', { d: when as unknown as string });
+  assert.equal(typeof calls[0]?.init.body, 'string');
+  assert.equal(JSON.parse(String(calls[0]?.init.body)).variables.d, '2026-12-03T10:00:00.000Z');
+});

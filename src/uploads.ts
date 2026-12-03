@@ -19,6 +19,11 @@ export function extractFiles(value: unknown, path = 'variables'): { clone: unkno
     if (v === null || typeof v !== 'object') {
       return v;
     }
+    // only arrays and plain objects are walked: a Date or another class keeps its own JSON form
+    const proto = Object.getPrototypeOf(v) as unknown;
+    if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) {
+      return v;
+    }
     if (seen.has(v)) {
       throw new TypeError('The variables refer to themselves');
     }
