@@ -261,9 +261,11 @@ export class ExponentialClient {
       if (!response.ok || !response.body) {
         throw await this.httpError(response);
       }
-      failures = 0;
+      const opened = Date.now();
+      let received = 0;
       let completed = false;
       for await (const event of readEventStream(response.body, options.signal)) {
+        received++;
         if (event.id) {
           lastEventId = event.id;
         }
@@ -291,6 +293,16 @@ export class ExponentialClient {
       }
       if (completed || options.reconnect === false || options.signal?.aborted) {
         return;
+      }
+      // a stream that ended at once without an event is a failure: back off, and give up after the retry attempts
+      if (received === 0 && Date.now() - opened < 1000) {
+        failures++;
+        if (failures >= this.retry.attempts) {
+          throw new ExponentialInvalidResponseError('The subscription stream ended at once, again and again', response.status);
+        }
+        await sleep(backoffDelay(failures, this.retry), options.signal).catch(() => undefined);
+      } else {
+        failures = 0;
       }
     }
   }
@@ -383,6 +395,9 @@ export class ExponentialClient {
   }
 
   private async once<TData>(context: RequestContext, options: RequestOptions): Promise<ClientResult<TData>> {
+    if (options.signal?.aborted) {
+      throw new ExponentialAbortError(options.signal.reason);
+    }
     const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT;
     const controller = new AbortController();
     let timedOut = false;
@@ -391,9 +406,6 @@ export class ExponentialClient {
       controller.abort();
     }, timeoutMs) : undefined;
     const onAbort = (): void => controller.abort(options.signal?.reason);
-    if (options.signal?.aborted) {
-      throw new ExponentialAbortError(options.signal.reason);
-    }
     options.signal?.addEventListener('abort', onAbort, { once: true });
     const started = Date.now();
     let response: Response;

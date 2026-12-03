@@ -125,3 +125,18 @@ test('subscribe yields events and reconnects with Last-Event-ID', async () => {
   assert.equal(requests[1]?.['Last-Event-ID'], '1.1');
   assert.equal(requests[1]?.['Accept'], 'text/event-stream');
 });
+
+test('a stream that ends at once again and again is given up after the retry attempts', async () => {
+  let opened = 0;
+  const fetch: FetchLike = async () => {
+    opened++;
+    return new Response(stream([': subscribed\n\n']), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const client = createClient({ url: 'https://example.com', fetch, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 5 } });
+  await assert.rejects(async () => {
+    for await (const event of client.subscribe('subscription { contentPublished { objectId } }')) {
+      void event;
+    }
+  }, /ended at once/);
+  assert.equal(opened, 3);
+});
