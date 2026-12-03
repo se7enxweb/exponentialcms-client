@@ -131,5 +131,5 @@ export async function verifyWebhook(options: VerifyWebhookOptions): Promise<Webh
     return { ok: false, reason: 'stale_timestamp' };
   }
   const expected = await signWebhook(secret, timestamp, body);
-  return constantTimeEqual(expected, signature.trim()) ? { ok: true } : { ok: false, reason: 'bad_signature' };
+  return constantTimeEqual(expected, signature.trim().toLowerCase()) ? { ok: true } : { ok: false, reason: 'bad_signature' };
 }

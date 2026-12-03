@@ -140,3 +140,66 @@ test('a stream that ends at once again and again is given up after the retry att
   }, /ended at once/);
   assert.equal(opened, 3);
 });
+
+test('a CRLF split between two chunks is one line end', async () => {
+  const events = [];
+  for await (const event of readEventStream(stream(['event: next\r', '\ndata: {"a":1}\r\n\r\n']))) {
+    events.push(event);
+  }
+  assert.deepEqual(events, [{ event: 'next', data: '{"a":1}', id: undefined }]);
+});
+
+test('leaving the loop cancels the body', async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: next\ndata: 1\n\n'));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  for await (const event of readEventStream(body)) {
+    void event;
+    break;
+  }
+  assert.equal(cancelled, true);
+});
+
+test('a stream that drops in the middle is opened again with Last-Event-ID', async () => {
+  const headers: Record<string, string>[] = [];
+  let n = 0;
+  const fetch: FetchLike = async (_url, init) => {
+    headers.push(init.headers as Record<string, string>);
+    n++;
+    if (n === 1) {
+      const encoder = new TextEncoder();
+      let pulls = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulls++ === 0) {
+              controller.enqueue(encoder.encode('event: next\nid: 7.1\ndata: {"data":{"x":1}}\n\n'));
+            } else {
+              controller.error(new TypeError('terminated'));
+            }
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(stream(['event: next\nid: 7.2\ndata: {"data":{"x":2}}\n\nevent: complete\ndata:\n\n']), { status: 200 });
+  };
+  const client = createClient({ url: 'https://example.com', fetch, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 5 } });
+  const xs: number[] = [];
+  for await (const event of client.subscribe<{ x: number }>('subscription { x }')) {
+    xs.push(event.data.x);
+  }
+  assert.deepEqual(xs, [1, 2]);
+  assert.equal(headers[1]?.['Last-Event-ID'], '7.1');
+});
+
+test('an upper-case signature is the same signature', async () => {
+  const sig = await signWebhook('s', '100', 'b');
+  assert.deepEqual(await verifyWebhook({ secret: 's', timestamp: '100', signature: sig.toUpperCase().replace('SHA256=', 'sha256='), body: 'b', now: 100_000 }), { ok: true });
+});

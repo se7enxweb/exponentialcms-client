@@ -132,9 +132,35 @@ export function endpointOf(url: string): string {
 
 /** Whether a document's first operation is a mutation (comments and fragments before it are skipped). */
 export function isMutationDocument(query: string): boolean {
-  const withoutComments = query.replace(/#[^\n\r]*/g, ' ');
-  const match = /(^|[\s}])(query|mutation|subscription)\b|^\s*\{/.exec(withoutComments);
-  return match?.[2] === 'mutation';
+  // strings and comments cannot hold an operation; then the top-level words outside braces are the definitions
+  const text = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g, '""').replace(/#[^\n\r]*/g, ' ');
+  let depth = 0;
+  let top = '';
+  for (const char of text) {
+    if (char === '{') {
+      if (depth === 0) {
+        top += ' { ';
+      }
+      depth++;
+    } else if (char === '}') {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0) {
+      top += char;
+    }
+  }
+  const match = /(?:^|\s)(query\b|mutation\b|subscription\b|fragment\b|\{)/g;
+  for (let m = match.exec(top); m; m = match.exec(top)) {
+    if (m[1] !== 'fragment') {
+      return m[1] === 'mutation';
+    }
+    // skip the fragment: its selection is the next top-level brace
+    const brace = top.indexOf('{', match.lastIndex);
+    if (brace < 0) {
+      return false;
+    }
+    match.lastIndex = brace + 1;
+  }
+  return false;
 }
 
 function numberHeader(headers: Headers, name: string): number | undefined {
@@ -232,6 +258,16 @@ export class ExponentialClient {
     const url = `${this.endpoint}/subscribe`;
     let lastEventId = options.lastEventId;
     let failures = 0;
+    let reauthenticated = false;
+    // counts a failure and waits; false when the attempts are used up
+    const backOff = async (): Promise<boolean> => {
+      failures++;
+      if (failures >= this.retry.attempts) {
+        return false;
+      }
+      await sleep(backoffDelay(failures, this.retry), options.signal).catch(() => undefined);
+      return true;
+    };
     for (;;) {
       if (options.signal?.aborted) {
         return;
@@ -251,56 +287,83 @@ export class ExponentialClient {
         if (options.signal?.aborted) {
           return;
         }
-        failures++;
-        if (failures >= this.retry.attempts) {
-          throw new ExponentialNetworkError(error);
+        if (await backOff()) {
+          continue;
         }
-        await sleep(backoffDelay(failures, this.retry), options.signal).catch(() => undefined);
-        continue;
+        throw new ExponentialNetworkError(error);
       }
       if (!response.ok || !response.body) {
-        throw await this.httpError(response);
+        if (response.status === 401 && !reauthenticated && this.auth.onUnauthorized && (await this.auth.onUnauthorized())) {
+          reauthenticated = true;
+          await response.body?.cancel().catch(() => undefined);
+          continue;
+        }
+        const failure = await this.httpError(response);
+        if (failure instanceof ExponentialRateLimitError) {
+          const wait = failure.retryAfterMs ?? backoffDelay(failures + 1, this.retry);
+          if (failures + 1 < this.retry.attempts && wait <= this.retry.maxDelayMs) {
+            failures++;
+            await sleep(wait, options.signal).catch(() => undefined);
+            continue;
+          }
+        } else if (failure.kind === 'http' && [502, 503, 504].includes(failure.status ?? 0) && (await backOff())) {
+          continue;
+        }
+        throw failure;
       }
+      reauthenticated = false;
       const opened = Date.now();
       let received = 0;
       let completed = false;
-      for await (const event of readEventStream(response.body, options.signal)) {
-        received++;
-        if (event.id) {
-          lastEventId = event.id;
+      try {
+        for await (const event of readEventStream(response.body, options.signal)) {
+          received++;
+          if (event.id) {
+            lastEventId = event.id;
+          }
+          if (event.event === 'complete') {
+            completed = true;
+            break;
+          }
+          if (event.event !== 'next' || !event.data) {
+            continue;
+          }
+          let payload: unknown;
+          try {
+            payload = JSON.parse(event.data);
+          } catch {
+            throw new ExponentialInvalidResponseError('A subscription event is not JSON', response.status);
+          }
+          if (!isRecord(payload)) {
+            continue;
+          }
+          const errors = Array.isArray(payload['errors']) ? (payload['errors'] as GraphQLErrorEntry[]) : undefined;
+          if (errors && errors.length > 0) {
+            throw new ExponentialGraphQLError(errors, payload['data'], { status: response.status });
+          }
+          yield { id: event.id, data: payload['data'] as TData };
         }
-        if (event.event === 'complete') {
-          completed = true;
-          break;
+      } catch (error) {
+        if (error instanceof ExponentialError || options.signal?.aborted) {
+          if (options.signal?.aborted) {
+            return;
+          }
+          throw error;
         }
-        if (event.event !== 'next' || !event.data) {
+        // the connection dropped in the middle of the stream: open it again with Last-Event-ID
+        if (options.reconnect !== false && (await backOff())) {
           continue;
         }
-        let payload: unknown;
-        try {
-          payload = JSON.parse(event.data);
-        } catch {
-          throw new ExponentialInvalidResponseError('A subscription event is not JSON', response.status);
-        }
-        if (!isRecord(payload)) {
-          continue;
-        }
-        const errors = Array.isArray(payload['errors']) ? (payload['errors'] as GraphQLErrorEntry[]) : undefined;
-        if (errors && errors.length > 0) {
-          throw new ExponentialGraphQLError(errors, payload['data'], { status: response.status });
-        }
-        yield { id: event.id, data: payload['data'] as TData };
+        throw new ExponentialNetworkError(error);
       }
       if (completed || options.reconnect === false || options.signal?.aborted) {
         return;
       }
       // a stream that ended at once without an event is a failure: back off, and give up after the retry attempts
       if (received === 0 && Date.now() - opened < 1000) {
-        failures++;
-        if (failures >= this.retry.attempts) {
+        if (!(await backOff())) {
           throw new ExponentialInvalidResponseError('The subscription stream ended at once, again and again', response.status);
         }
-        await sleep(backoffDelay(failures, this.retry), options.signal).catch(() => undefined);
       } else {
         failures = 0;
       }

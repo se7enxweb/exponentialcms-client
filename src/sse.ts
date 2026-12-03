@@ -13,7 +13,7 @@ export interface SubscribeOptions {
   signal?: AbortSignal;
   /** Resume after this event id (header Last-Event-ID): the server sends what the journal still has. */
   lastEventId?: string;
-  /** Open the stream again when the server ends it (default true). */
+  /** Open the stream again when the server ends it or the connection drops (default true). */
   reconnect?: boolean;
 }
 
@@ -23,7 +23,11 @@ export interface SubscriptionEvent<TData> {
   data: TData;
 }
 
-/** Splits a stream into events: `event:`, `data:` (joined with newlines), `id:`; comments (`:`) are skipped. */
+/**
+ * Splits a stream into events: `event:`, `data:` (joined with newlines), `id:`; comments (`:`) are skipped. Lines end
+ * in CRLF, LF or CR, also when a CRLF is split between two chunks. The body is cancelled when the reader stops early
+ * (the consumer left the loop, or the signal aborted), so no connection stays open.
+ */
 export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<ServerSentEvent, void, undefined> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -31,6 +35,9 @@ export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?
   let event = '';
   let data: string[] = [];
   let id: string | undefined;
+  let finished = false;
+  // the last line ended in CR: a LF at the start of the next chunk belongs to it
+  let pendingCr = false;
   const onAbort = (): void => {
     reader.cancel().catch(() => undefined);
   };
@@ -39,11 +46,19 @@ export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?
     for (;;) {
       const { value, done } = await reader.read();
       if (done) {
+        finished = true;
         break;
       }
       buffer += decoder.decode(value, { stream: true });
+      if (pendingCr && buffer.startsWith('\n')) {
+        buffer = buffer.slice(1);
+      }
+      pendingCr = false;
       let newline: number;
       while ((newline = buffer.search(/\r\n|\r|\n/)) >= 0) {
+        if (buffer[newline] === '\r' && newline === buffer.length - 1) {
+          pendingCr = true;
+        }
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + (buffer.startsWith('\r\n', newline) ? 2 : 1));
         if (line === '') {
@@ -74,6 +89,9 @@ export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?
     }
   } finally {
     signal?.removeEventListener('abort', onAbort);
+    if (!finished) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }

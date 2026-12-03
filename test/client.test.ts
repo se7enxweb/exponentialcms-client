@@ -58,6 +58,9 @@ test('isMutationDocument reads the first operation', () => {
   assert.equal(isMutationDocument('query Q { a }'), false);
   assert.equal(isMutationDocument('# a comment\nmutation M { publishDraft(id: 1, version: 2) { status } }'), true);
   assert.equal(isMutationDocument('fragment F on Content { name }\nmutation { a }'), true);
+  assert.equal(isMutationDocument('fragment F on S { query }\nmutation M { a }'), true, 'a field named query in a fragment');
+  assert.equal(isMutationDocument('query Q($s: String = "mutation") { a(s: $s) }'), false);
+  assert.equal(isMutationDocument('{ mutationCount }'), false);
 });
 
 test('a query sends the siteaccess, the key and the language, and returns data with its headers', async () => {
