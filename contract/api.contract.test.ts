@@ -36,13 +36,17 @@ test('the siteaccess answers with its languages and the schema hash', { skip }, 
 });
 
 test('a node and its children come with cache tags', { skip }, async () => {
-  const result = await client().execute<{ node: { id: number; name: string; children: { totalCount: number; nodes: { id: number }[] } } | null }>(
-    '{ node(urlAlias: "/") { id name children(limit: 3) { totalCount nodes { id } } } }',
-  );
+  const result = await client().execute<{
+    node: { id: number; name: string; location: { id: number } | null; children: { totalCount: number; nodes: { id: number }[] } } | null;
+  }>('{ node(urlAlias: "/") { id name location { id } children(limit: 3) { totalCount nodes { id } } } }');
   assert.ok(result.data.node, 'the root node of the siteaccess is readable anonymously');
   if (result.cacheTags.length > 0) {
+    // id is the content object (c<id>); the location tag names the node (l<node id>)
     assert.equal(result.cacheTags[0], 'ez-all');
-    assert.ok(result.cacheTags.includes(`l${result.data.node.id}`));
+    assert.ok(result.cacheTags.includes(`c${result.data.node.id}`), result.cacheTags.join(' '));
+    if (result.data.node.location) {
+      assert.ok(result.cacheTags.includes(`l${result.data.node.location.id}`), result.cacheTags.join(' '));
+    }
   }
 });
 
