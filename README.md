@@ -1,6 +1,6 @@
 # @exponentialcms/client
 
-[![CI](https://github.com/se7enxweb/exponentialcms-client/actions/workflows/ci.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-client/actions/workflows/ci.yml) [![License: GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT](https://img.shields.io/badge/license-GPL--2.0--or--later%20OR%20LGPL--2.1--or--later%20OR%20MIT-blue)](LICENSE)
+[![CI](https://github.com/se7enxweb/exponentialcms-client/actions/workflows/ci.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-client/actions/workflows/ci.yml) [![License: GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT](https://img.shields.io/badge/license-GPL--2.0--or--later%20OR%20LGPL--2.1--or--later%20OR%20MIT-blue)](LICENSE) ![npm: not published yet](https://img.shields.io/badge/npm-not%20published%20yet-lightgrey)
 
 The typed, dependency-free client for the GraphQL API of [Exponential](https://github.com/se7enxweb/exponential),
 the maintained PHP CMS. It runs wherever the standard `fetch` does: Node.js 20 and later, Bun, Deno, Cloudflare
