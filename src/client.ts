@@ -21,13 +21,46 @@ import { backoffDelay, parseRetryAfter, resolveRetryOptions, sleep, type Resolve
 import { readEventStream, type SubscribeOptions, type SubscriptionEvent } from './sse.js';
 import { extractFiles, multipartBody } from './uploads.js';
 
-/** A query text that carries the types of its answer and variables (see gql()). */
+/**
+ * A query text that carries the types of its answer and of its variables, so `request()` and `execute()` return
+ * typed data. At run time it is a plain string: the types exist only for the compiler.
+ *
+ * @example
+ * ```ts
+ * import type { TypedDocument } from '@exponentialcms/client';
+ *
+ * const About: TypedDocument<{ node: { name: string } | null }, { alias: string }> =
+ *   'query About($alias: String) { node(urlAlias: $alias) { name } }';
+ * const data = await client.request(About, { alias: 'about' });
+ * data.node?.name; // string | undefined
+ * ```
+ */
 export type TypedDocument<TData = unknown, TVariables = Record<string, unknown>> = string & {
   readonly __exponentialData?: TData;
   readonly __exponentialVariables?: TVariables;
 };
 
-/** Gives a query text the types of its answer and its variables; the text is sent as it is. */
+/**
+ * Gives a query text the types of its answer and its variables. The text is sent exactly as written; interpolated
+ * values are joined in as text (use GraphQL variables for values, never interpolation of user input).
+ *
+ * @param strings - The template, or a plain string.
+ * @param values - Interpolated values, joined into the text with `String()`.
+ * @returns The text, typed as a {@link TypedDocument}.
+ *
+ * @example
+ * ```ts
+ * import { gql } from '@exponentialcms/client';
+ *
+ * interface Data { node: { name: string; url: string | null } | null }
+ * interface Variables { alias: string }
+ *
+ * const Page = gql<Data, Variables>`
+ *   query Page($alias: String) { node(urlAlias: $alias) { name url } }
+ * `;
+ * const { node } = await client.request(Page, { alias: 'about' });
+ * ```
+ */
 export function gql<TData = unknown, TVariables = Record<string, unknown>>(
   strings: TemplateStringsArray | string,
   ...values: unknown[]
@@ -42,9 +75,41 @@ export function gql<TData = unknown, TVariables = Record<string, unknown>>(
   return text as TypedDocument<TData, TVariables>;
 }
 
+/**
+ * The fetch function the client calls: the runtime's `fetch`, or one of your own (a mock in tests, a fetch with a
+ * proxy agent, a fetch that records requests).
+ *
+ * @example
+ * ```ts
+ * import { createClient, type FetchLike } from '@exponentialcms/client';
+ *
+ * const logged: FetchLike = async (input, init) => {
+ *   const started = Date.now();
+ *   const response = await fetch(input, init);
+ *   console.log(init.method, input, response.status, Date.now() - started, 'ms');
+ *   return response;
+ * };
+ * const client = createClient({ url: 'https://www.example.com', fetch: logged });
+ * ```
+ */
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** What a hook sees of a request before it is sent; it may change the headers. */
+/**
+ * What a hook sees of a request before it is sent. `onRequest` may change `headers`; the client sends what the
+ * context holds after every hook ran.
+ *
+ * @example
+ * ```ts
+ * import type { Middleware, RequestContext } from '@exponentialcms/client';
+ *
+ * const addTrace: Middleware = {
+ *   onRequest(context: RequestContext) {
+ *     context.headers['traceparent'] = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+ *     console.log(context.method, context.operationName, 'attempt', context.attempt);
+ *   },
+ * };
+ * ```
+ */
 export interface RequestContext {
   url: string;
   method: 'GET' | 'POST';
@@ -55,7 +120,20 @@ export interface RequestContext {
   operationName: string | undefined;
 }
 
-/** What a hook sees of an answer. */
+/**
+ * What a hook sees of an answer: the request it belongs to, the HTTP status, the headers, and how long it took.
+ *
+ * @example
+ * ```ts
+ * import type { Middleware } from '@exponentialcms/client';
+ *
+ * const timing: Middleware = {
+ *   onResponse({ request, status, durationMs, headers }) {
+ *     console.log(request.operationName, status, `${durationMs} ms`, headers.get('X-GraphQL-Cache'));
+ *   },
+ * };
+ * ```
+ */
 export interface ResponseContext {
   request: RequestContext;
   status: number;
@@ -63,12 +141,49 @@ export interface ResponseContext {
   durationMs: number;
 }
 
+/**
+ * Hooks around each request, for logging, tracing and metrics. Every hook is optional and may be async. They run
+ * in the order of `ClientOptions.middleware`, once per attempt (a request retried twice calls `onRequest` three
+ * times). `onError` sees every failure before the client decides whether to retry it.
+ *
+ * @example
+ * ```ts
+ * import { createClient, type Middleware } from '@exponentialcms/client';
+ *
+ * const report: Middleware = {
+ *   onError(error, context) {
+ *     console.error(`${context.operationName ?? 'query'} failed: ${error.kind} (request ${error.requestId ?? '-'})`);
+ *   },
+ * };
+ * const client = createClient({ url: 'https://www.example.com', middleware: [report] });
+ * ```
+ */
 export interface Middleware {
   onRequest?(context: RequestContext): void | Promise<void>;
   onResponse?(context: ResponseContext): void | Promise<void>;
   onError?(error: ExponentialError, context: RequestContext): void | Promise<void>;
 }
 
+/**
+ * The options of {@link createClient}. Only `url` is required. See docs/configuration.md for every option with
+ * its default and an example.
+ *
+ * @example
+ * ```ts
+ * import { apiKey, createClient, type ClientOptions } from '@exponentialcms/client';
+ *
+ * const options: ClientOptions = {
+ *   url: 'https://www.example.com',
+ *   siteaccess: 'site',
+ *   auth: apiKey(process.env['EXPONENTIAL_API_KEY'] ?? 'expk_missing'),
+ *   acceptLanguage: 'de-DE',
+ *   headers: { 'X-Front-End': 'shop' },
+ *   timeoutMs: 10_000,
+ *   retry: { attempts: 4, baseDelayMs: 200, maxDelayMs: 5_000 },
+ * };
+ * const client = createClient(options);
+ * ```
+ */
 export interface ClientOptions {
   /** The address of the site (https://www.example.com) or of the end point itself (.../api/graphql). */
   url: string;
@@ -90,6 +205,21 @@ export interface ClientOptions {
   middleware?: Middleware[];
 }
 
+/**
+ * Options of one request: `request()`, `execute()` and `persisted()` take them as their third argument.
+ *
+ * @example
+ * ```ts
+ * const controller = new AbortController();
+ * const result = await client.execute('query Menu { siteaccess { name } }', undefined, {
+ *   signal: controller.signal, // cancel it
+ *   operationName: 'Menu',     // the operation to run when the document has several
+ *   method: 'GET',             // a query in the address (cacheable by proxies)
+ *   headers: { 'X-Debug': '1' },
+ *   allowPartial: true,        // return data together with errors instead of throwing
+ * });
+ * ```
+ */
 export interface RequestOptions {
   signal?: AbortSignal;
   /** The operation to run when the document has several. */
@@ -104,12 +234,40 @@ export interface RequestOptions {
   method?: 'GET' | 'POST';
 }
 
+/**
+ * The rate limit headers of an answer (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`); a
+ * field is `undefined` when the header was missing or not a whole number.
+ *
+ * @example
+ * ```ts
+ * const { rateLimit } = await client.execute('{ siteaccess { name } }');
+ * if (rateLimit.remaining !== undefined && rateLimit.remaining < 10) {
+ *   console.warn(`only ${rateLimit.remaining} of ${rateLimit.limit} requests left for ${rateLimit.resetSeconds} s`);
+ * }
+ * ```
+ */
 export interface RateLimitInfo {
   limit: number | undefined;
   remaining: number | undefined;
   resetSeconds: number | undefined;
 }
 
+/**
+ * The whole result of a request, as {@link ExponentialClient.execute} returns it: the data and what the headers of
+ * the answer said.
+ *
+ * @example
+ * ```ts
+ * const result = await client.execute<{ node: { name: string } | null }>('{ node(urlAlias: "about") { name } }');
+ * result.data.node?.name;  // the data
+ * result.cacheTags;        // ['ez-all', 'c58', 'ct1', ...]: tag your cache with them
+ * result.schemaHash;       // '50c68965a5da': regenerate types when it changes
+ * result.requestId;        // quote it when reporting a problem
+ * result.cacheState;       // 'HIT' | 'MISS' | 'BYPASS' | undefined
+ * result.rateLimit;        // { limit, remaining, resetSeconds }
+ * result.status;           // 200
+ * ```
+ */
 export interface ClientResult<TData> {
   data: TData;
   errors: GraphQLErrorEntry[] | undefined;
@@ -127,12 +285,41 @@ export interface ClientResult<TData> {
 
 const DEFAULT_TIMEOUT = 30_000;
 
+/**
+ * The GraphQL end point of a site address: `https://www.example.com` becomes `https://www.example.com/api/graphql`;
+ * an address that already ends in `/api/graphql` (with or without a trailing slash) is kept.
+ *
+ * @param url - The site or the end point.
+ * @returns The end point without a trailing slash.
+ *
+ * @example
+ * ```ts
+ * import { endpointOf } from '@exponentialcms/client';
+ *
+ * endpointOf('https://www.example.com');               // 'https://www.example.com/api/graphql'
+ * endpointOf('https://www.example.com/api/graphql/');  // 'https://www.example.com/api/graphql'
+ * ```
+ */
 export function endpointOf(url: string): string {
   const trimmed = url.replace(/\/+$/, '');
   return /\/api\/graphql$/.test(trimmed) ? trimmed : `${trimmed}/api/graphql`;
 }
 
-/** Whether a document's first operation is a mutation (comments and fragments before it are skipped). */
+/**
+ * Whether a document's first operation is a mutation. Comments, strings and fragments before it are skipped. The
+ * client uses it to send mutations as `POST` and never retry them unless asked.
+ *
+ * @param query - A GraphQL document.
+ *
+ * @example
+ * ```ts
+ * import { isMutationDocument } from '@exponentialcms/client';
+ *
+ * isMutationDocument('{ node(id: 2) { name } }');                        // false
+ * isMutationDocument('mutation { publishDraft(id: 1, version: 2) { status } }'); // true
+ * isMutationDocument('fragment F on Content { name } mutation M { a }');  // true
+ * ```
+ */
 export function isMutationDocument(query: string): boolean {
   // strings and comments cannot hold an operation; then the top-level words outside braces are the definitions
   const text = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g, '""').replace(/#[^\n\r]*/g, ' ');
@@ -174,6 +361,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The client of one site and siteaccess. Make it with {@link createClient}; it is immutable and safe to share
+ * between requests (keep one per site and siteaccess, or one per signed-in visitor for OAuth tokens).
+ *
+ * - `request()` returns the data and throws on errors.
+ * - `execute()` returns the whole {@link ClientResult}.
+ * - `persisted()` runs a persisted query by name or SHA-256.
+ * - `subscribe()` follows a subscription over Server-Sent Events.
+ * - `with()` returns a copy with other options.
+ *
+ * @throws TypeError when `url` is missing, or when the runtime has no global fetch and none was passed.
+ *
+ * @example
+ * ```ts
+ * import { createClient, gql } from '@exponentialcms/client';
+ *
+ * const client = createClient({ url: 'https://www.example.com', siteaccess: 'site' });
+ * const german = client.with({ siteaccess: 'ger' });
+ *
+ * const { node } = await client.request(gql<{ node: { name: string } | null }>`{ node(urlAlias: "about") { name } }`);
+ * const full = await german.execute('{ siteaccess { name languages } }');
+ * console.log(node?.name, full.cacheTags, client.endpoint);
+ * ```
+ */
 export class ExponentialClient {
   readonly endpoint: string;
   private readonly options: ClientOptions;
@@ -575,7 +786,27 @@ export class ExponentialClient {
   }
 }
 
-/** Creates a client for a site: `createClient({ url: 'https://www.example.com', siteaccess: 'site' })`. */
+/**
+ * Creates a client for a site. Only `url` is required; everything else has a safe default (anonymous, the
+ * host's siteaccess, 30 s timeout, 3 attempts for queries, none for mutations).
+ *
+ * @param options - See {@link ClientOptions}.
+ * @returns A new {@link ExponentialClient}.
+ *
+ * @example
+ * ```ts
+ * import { apiKey, createClient } from '@exponentialcms/client';
+ *
+ * // a public page, anonymous
+ * const site = createClient({ url: 'https://www.example.com', siteaccess: 'site' });
+ *
+ * // a build step with a key (never ship a key to a browser)
+ * const build = createClient({
+ *   url: 'https://www.example.com',
+ *   auth: apiKey(process.env['EXPONENTIAL_API_KEY'] ?? 'expk_missing'),
+ * });
+ * ```
+ */
 export function createClient(options: ClientOptions): ExponentialClient {
   return new ExponentialClient(options);
 }

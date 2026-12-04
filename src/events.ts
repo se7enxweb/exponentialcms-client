@@ -4,10 +4,30 @@
  * edge runtimes and browsers alike).
  */
 
-/** The kinds of the journal (and `ping`, a webhook test). Packages add namespaced kinds (`shop.order.paid`). */
+/**
+ * The kinds of Exponential's event journal, and `ping` (a webhook test). Packages add kinds with a dot
+ * (`shop.order.paid`), which arrive as plain strings.
+ *
+ * @example
+ * ```ts
+ * import type { JournalEventKind } from '@exponentialcms/client';
+ *
+ * const purgeOn: JournalEventKind[] = ['publish', 'update', 'move', 'hide', 'reveal', 'trash', 'delete', 'clear'];
+ * ```
+ */
 export type JournalEventKind = 'publish' | 'update' | 'trash' | 'delete' | 'move' | 'hide' | 'reveal' | 'mutation' | 'clear' | 'ping';
 
-/** The names of this SDK, as front ends think of them. */
+/**
+ * The names this SDK gives the journal's kinds, as front ends think of them (see {@link sdkEventName}).
+ *
+ * @example
+ * ```ts
+ * import { sdkEventName, type SdkEventName } from '@exponentialcms/client';
+ *
+ * const name = sdkEventName('trash') as SdkEventName; // 'node.deleted'
+ * if (name === 'node.deleted') console.log('remove it from the sitemap');
+ * ```
+ */
 export type SdkEventName =
   | 'content.published'
   | 'node.moved'
@@ -31,12 +51,39 @@ const SDK_NAMES: Record<JournalEventKind, SdkEventName> = {
   ping: 'webhook.ping',
 };
 
-/** The SDK name of a kind, or the kind itself for a package kind (`shop.order.paid`). */
+/**
+ * The SDK name of a journal kind (`publish` and `update` are `content.published`, `trash` and `delete` are
+ * `node.deleted` ...), or the kind itself for a kind the SDK does not know (a package's `shop.order.paid`).
+ *
+ * @param kind - The `event` of a ContentEvent.
+ *
+ * @example
+ * ```ts
+ * import { sdkEventName } from '@exponentialcms/client';
+ *
+ * sdkEventName('update');           // 'content.published'
+ * sdkEventName('move');             // 'node.moved'
+ * sdkEventName('shop.order.paid');  // 'shop.order.paid'
+ * ```
+ */
 export function sdkEventName(kind: string): SdkEventName | string {
   return Object.prototype.hasOwnProperty.call(SDK_NAMES, kind) ? SDK_NAMES[kind as JournalEventKind] : kind;
 }
 
-/** An event as `data.contentEvent` of a webhook and the `ContentEvent` of a subscription carry it. */
+/**
+ * An event as `data.contentEvent` of a webhook and the `ContentEvent` of a subscription carry it. Which fields are
+ * set depends on the kind: a `move` has `oldParentNodeId` and `newParentNodeId`, a `mutation` has `mutation`, a
+ * package kind has `data`, a migration's change has `migration`.
+ *
+ * @example
+ * ```ts
+ * import type { ContentEvent } from '@exponentialcms/client';
+ *
+ * function describe(event: ContentEvent): string {
+ *   return `${event.event} of ${event.classIdentifier ?? 'object'} ${event.objectId ?? '-'} at ${event.time}`;
+ * }
+ * ```
+ */
 export interface ContentEvent {
   id: string;
   event: string;
@@ -58,14 +105,62 @@ export interface ContentEvent {
   data?: Record<string, unknown> | null;
 }
 
-/** The body of a webhook request (`Payload=event`). */
+/**
+ * The JSON body of a webhook request of an end point with `Payload=event`.
+ *
+ * @example
+ * ```ts
+ * import { verifyWebhook, type WebhookPayload } from '@exponentialcms/client';
+ *
+ * const body = await request.text();
+ * const check = await verifyWebhook({
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? '',
+ *   timestamp: request.headers.get('X-Exponential-Timestamp'),
+ *   signature: request.headers.get('X-Exponential-Signature'),
+ *   body,
+ * });
+ * if (check.ok) {
+ *   const payload = JSON.parse(body) as WebhookPayload;
+ *   console.log(payload.data.contentEvent.event, 'delivery', payload.extensions.delivery, 'attempt', payload.extensions.attempt);
+ * }
+ * ```
+ */
 export interface WebhookPayload {
   data: { contentEvent: ContentEvent };
   extensions: { schema: string; webhook: string; delivery: string; attempt: number; [key: string]: unknown };
 }
 
+/**
+ * The result of {@link verifyWebhook}: `{ ok: true }`, or `{ ok: false, reason }` with `missing`,
+ * `stale_timestamp` or `bad_signature`.
+ *
+ * @example
+ * ```ts
+ * import type { WebhookVerification } from '@exponentialcms/client';
+ *
+ * function status(check: WebhookVerification): number {
+ *   return check.ok ? 204 : 401;
+ * }
+ * ```
+ */
 export type WebhookVerification = { ok: true } | { ok: false; reason: 'missing' | 'stale_timestamp' | 'bad_signature' };
 
+/**
+ * The input of {@link verifyWebhook}: the secret, the two headers, and the raw body exactly as received.
+ *
+ * @example
+ * ```ts
+ * import type { VerifyWebhookOptions } from '@exponentialcms/client';
+ *
+ * const options: VerifyWebhookOptions = {
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? '',
+ *   timestamp: request.headers.get('X-Exponential-Timestamp'),
+ *   signature: request.headers.get('X-Exponential-Signature'),
+ *   body: new Uint8Array(await request.arrayBuffer()),
+ *   toleranceSeconds: 300,
+ * };
+ * ```
+ */
 export interface VerifyWebhookOptions {
   /** The end point's signing secret. */
   secret: string;
@@ -105,7 +200,23 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/** The signature header value for a timestamp and a body: `sha256=<hex>`. */
+/**
+ * The signature header value for a timestamp and a body: `sha256=<hex>`, the HMAC-SHA-256 of `<timestamp>.<body>`
+ * with the secret (Web Crypto). Use it to test a receiver, or to sign requests of your own in the same format.
+ *
+ * @param secret - The signing secret.
+ * @param timestamp - Epoch seconds, as a string.
+ * @param body - The exact body.
+ *
+ * @example
+ * ```ts
+ * import { signWebhook } from '@exponentialcms/client';
+ *
+ * const body = JSON.stringify({ data: { contentEvent: { id: 'e1', event: 'ping', time: new Date().toISOString() } } });
+ * const timestamp = String(Math.floor(Date.now() / 1000));
+ * const signature = await signWebhook('the-secret', timestamp, body); // 'sha256=...'
+ * ```
+ */
 export async function signWebhook(secret: string, timestamp: string, body: string | Uint8Array): Promise<string> {
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const raw = typeof body === 'string' ? encoder.encode(body) : body;
@@ -114,8 +225,25 @@ export async function signWebhook(secret: string, timestamp: string, body: strin
 }
 
 /**
- * Checks a webhook request: a fresh timestamp and the HMAC-SHA-256 signature over `<timestamp>.<body>`, compared in
- * constant time. Refuse the request (401) unless `ok`.
+ * Checks a webhook request: a timestamp at most `toleranceSeconds` (300) from now, and the HMAC-SHA-256 signature
+ * over `<timestamp>.<body>`, compared in constant time. Refuse the request with 401 unless `ok`. Pass the raw body:
+ * a body parsed and serialized again has other bytes and fails.
+ *
+ * @param options - See {@link VerifyWebhookOptions}.
+ *
+ * @example
+ * ```ts
+ * import { verifyWebhook } from '@exponentialcms/client';
+ *
+ * const body = await request.text();
+ * const check = await verifyWebhook({
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? '',
+ *   timestamp: request.headers.get('X-Exponential-Timestamp'),
+ *   signature: request.headers.get('X-Exponential-Signature'),
+ *   body,
+ * });
+ * if (!check.ok) console.warn('refused:', check.reason);
+ * ```
  */
 export async function verifyWebhook(options: VerifyWebhookOptions): Promise<WebhookVerification> {
   const { secret, timestamp, signature, body } = options;

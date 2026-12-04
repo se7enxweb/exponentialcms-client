@@ -2,6 +2,11 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: documentation: a guide per topic (getting started, installation, configuration, authentication, errors and
+  retries, caching, SSR/SSG/edge, languages, testing, security, performance, troubleshooting, FAQ, upgrading,
+  maintainers, glossary), deep dives, an API reference generated from TSDoc with an example for every export, and
+  18 runnable examples against a mock site; CI type-checks every code block of the documentation and runs the
+  examples.
 - Added: `applyCacheTags()`, `makePrivate()`, `readBodyLimited()`, `CDN_CACHE_CONTROL_HEADERS`; the webhook receiver verifies over the
   raw bytes and limits the body (`maxBodyBytes`, 413).
 - Added: web route helpers: `createPreviewHandler()`, `createPreviewExitHandler()`, `previewTokenFromRequest()`, `safeRedirectPath()`,

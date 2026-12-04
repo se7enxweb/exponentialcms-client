@@ -8,6 +8,24 @@ import { tagsForEvent } from './cache-tags.js';
 import { BodyTooLargeError, readBodyLimited } from './web.js';
 import { sdkEventName, verifyWebhook, type ContentEvent, type WebhookPayload } from './events.js';
 
+/**
+ * The options of {@link createWebhookReceiver}.
+ *
+ * @example
+ * ```ts
+ * import type { WebhookReceiverOptions } from '@exponentialcms/client';
+ *
+ * const options: WebhookReceiverOptions = {
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? '',
+ *   invalidate: (tags) => tags.forEach(revalidateTag),
+ *   tagPrefix: '',
+ *   toleranceSeconds: 300,
+ *   rememberDeliveries: 1000,
+ *   maxBodyBytes: 1_048_576,
+ *   onEvent: (event, info) => console.log(info.name, event.objectId, info.tags),
+ * };
+ * ```
+ */
 export interface WebhookReceiverOptions {
   /** The end point's signing secret. */
   secret: string;
@@ -25,12 +43,51 @@ export interface WebhookReceiverOptions {
   maxBodyBytes?: number;
 }
 
+/**
+ * What the receiver decided: `204` (handled, with the tags and the SDK name), `200` (a duplicate delivery), or
+ * `400`, `401`, `405`, `413` with a reason. {@link webhookResponse} turns it into a Response.
+ *
+ * @example
+ * ```ts
+ * import type { WebhookOutcome } from '@exponentialcms/client';
+ *
+ * function log(outcome: WebhookOutcome): void {
+ *   if (outcome.status === 204) console.log('purged', outcome.tags);
+ *   else if (outcome.status === 200) console.log('duplicate');
+ *   else console.warn(outcome.status, outcome.reason);
+ * }
+ * ```
+ */
 export type WebhookOutcome =
   | { status: 204; tags: string[]; name: string }
   | { status: 200; duplicate: true }
   | { status: 400 | 401 | 405 | 413; reason: string };
 
-/** The receiver: (request) => outcome. A failure of invalidate() is thrown, and the sender's retry is not a duplicate. */
+/**
+ * A framework-neutral receiver of Exponential's webhooks: a Web Request in, an outcome out. It reads the body (at most
+ * `maxBodyBytes`), checks the signature over those exact bytes and the timestamp, parses the event, drops a delivery
+ * it has already handled (delivery is at least once), and hands the event's cache tags to `invalidate`. A failure
+ * of `invalidate()` is thrown: the route answers 500, Exponential retries, and the retry is processed (it was not
+ * remembered).
+ *
+ * @param options - See {@link WebhookReceiverOptions}.
+ * @throws TypeError when the secret is empty or `maxBodyBytes` is not a positive integer.
+ *
+ * @example
+ * ```ts
+ * import { createWebhookReceiver, webhookResponse } from '@exponentialcms/client';
+ *
+ * const receive = createWebhookReceiver({
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *   invalidate: (tags) => tags.forEach(revalidateTag),
+ * });
+ *
+ * // app/api/revalidate/route.ts (Next.js), or any route that gets a Web Request
+ * export async function POST(incoming: Request): Promise<Response> {
+ *   return webhookResponse(await receive(incoming));
+ * }
+ * ```
+ */
 export function createWebhookReceiver(options: WebhookReceiverOptions): (request: Request) => Promise<WebhookOutcome> {
   if (!options.secret) {
     throw new TypeError('A webhook receiver needs the signing secret of the end point');
@@ -101,7 +158,18 @@ export function createWebhookReceiver(options: WebhookReceiverOptions): (request
   };
 }
 
-/** The Response of an outcome. */
+/**
+ * The Response of a {@link WebhookOutcome}: 204 without a body, 200 `duplicate`, or the status with the reason as
+ * plain text.
+ *
+ * @example
+ * ```ts
+ * import { webhookResponse } from '@exponentialcms/client';
+ *
+ * webhookResponse({ status: 204, tags: ['c1'], name: 'content.published' }).status; // 204
+ * webhookResponse({ status: 401, reason: 'bad_signature' }).status;                 // 401
+ * ```
+ */
 export function webhookResponse(outcome: WebhookOutcome): Response {
   if (outcome.status === 204) {
     return new Response(null, { status: 204 });

@@ -3,12 +3,38 @@
  * fetch answer, so a subscription can send headers (a key, a token) that EventSource cannot.
  */
 
+/**
+ * One event of a `text/event-stream`: its `event` name (`message` when the stream named none), its `data` lines
+ * joined with newlines, and its `id`.
+ *
+ * @example
+ * ```ts
+ * import { readEventStream, type ServerSentEvent } from '@exponentialcms/client';
+ *
+ * const response = await fetch('https://www.example.com/events');
+ * const seen: ServerSentEvent[] = [];
+ * if (response.body) for await (const event of readEventStream(response.body)) seen.push(event);
+ * ```
+ */
 export interface ServerSentEvent {
   event: string;
   data: string;
   id: string | undefined;
 }
 
+/**
+ * Options of {@link ExponentialClient.subscribe}.
+ *
+ * @example
+ * ```ts
+ * const controller = new AbortController();
+ * const events = client.subscribe('subscription { contentPublished { objectId } }', undefined, {
+ *   signal: controller.signal, // stop it
+ *   lastEventId: '4.182211',   // resume after this event (kept from an earlier run)
+ *   reconnect: true,           // open the stream again when the server ends it (the default)
+ * });
+ * ```
+ */
 export interface SubscribeOptions {
   signal?: AbortSignal;
   /** Resume after this event id (header Last-Event-ID): the server sends what the journal still has. */
@@ -17,6 +43,20 @@ export interface SubscribeOptions {
   reconnect?: boolean;
 }
 
+/**
+ * One event of a subscription: its journal `id` (keep it to resume with `lastEventId`) and its `data`.
+ *
+ * @example
+ * ```ts
+ * import type { SubscriptionEvent } from '@exponentialcms/client';
+ *
+ * type Published = { contentPublished: { objectId: number } };
+ * for await (const event of client.subscribe<Published>('subscription { contentPublished { objectId } }')) {
+ *   const typed: SubscriptionEvent<Published> = event;
+ *   console.log(typed.id, typed.data.contentPublished.objectId);
+ * }
+ * ```
+ */
 export interface SubscriptionEvent<TData> {
   /** The id of the event in the journal (resume with it as lastEventId). */
   id: string | undefined;
@@ -24,9 +64,24 @@ export interface SubscriptionEvent<TData> {
 }
 
 /**
- * Splits a stream into events: `event:`, `data:` (joined with newlines), `id:`; comments (`:`) are skipped. Lines end
- * in CRLF, LF or CR, also when a CRLF is split between two chunks. The body is cancelled when the reader stops early
- * (the consumer left the loop, or the signal aborted), so no connection stays open.
+ * Splits a `text/event-stream` body into events (the format of the HTML standard): `event:`, `data:` (joined with
+ * newlines), `id:`; comments are skipped; lines may end in CRLF, LF or CR, also when split between chunks. The body
+ * is cancelled when the loop stops early or the signal aborts, so no connection stays open.
+ *
+ * @param body - The body of a fetch answer.
+ * @param signal - Stops reading.
+ *
+ * @example
+ * ```ts
+ * import { readEventStream } from '@exponentialcms/client';
+ *
+ * const body = new Response('event: next\nid: 1\ndata: {"a":1}\n\n').body;
+ * if (body) {
+ *   for await (const event of readEventStream(body)) {
+ *     console.log(event.event, event.id, JSON.parse(event.data));
+ *   }
+ * }
+ * ```
  */
 export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<ServerSentEvent, void, undefined> {
   const reader = body.getReader();

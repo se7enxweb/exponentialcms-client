@@ -10,11 +10,36 @@
  * Tag your own cache with them, and purge by tagsForEvent() when an event arrives.
  */
 
+/**
+ * The name of the header that carries the cache tags of an answer: `X-Exponential-Cache-Tags`.
+ *
+ * @example
+ * ```ts
+ * import { CACHE_TAG_HEADER, parseCacheTags } from '@exponentialcms/client';
+ *
+ * const response = await fetch('https://www.example.com/api/graphql?id=articles');
+ * const tags = parseCacheTags(response.headers.get(CACHE_TAG_HEADER));
+ * ```
+ */
 export const CACHE_TAG_HEADER = 'X-Exponential-Cache-Tags';
 
 const TAG = /^[a-z-]+\d*$/;
 
-/** The tags of a header value (space- or comma-separated); anything that is not a tag is left out. */
+/**
+ * The tags of a header value (separated by spaces or commas), without duplicates. Anything that is not a tag
+ * (lower-case letters and dashes, then digits) is left out.
+ *
+ * @param value - The header value.
+ *
+ * @example
+ * ```ts
+ * import { parseCacheTags } from '@exponentialcms/client';
+ *
+ * parseCacheTags('ez-all c58 ct1 s1 l60 pl2 p2 p60'); // ['ez-all', 'c58', 'ct1', 's1', 'l60', 'pl2', 'p2', 'p60']
+ * parseCacheTags('c1,c1, <b>');                         // ['c1']
+ * parseCacheTags(null);                                 // []
+ * ```
+ */
 export function parseCacheTags(value: string | null | undefined): string[] {
   if (!value) {
     return [];
@@ -28,7 +53,18 @@ export function parseCacheTags(value: string | null | undefined): string[] {
   return [...seen];
 }
 
-/** The ids an event of the event journal carries (webhook payload `data.contentEvent`, a subscription's event). */
+/**
+ * The ids an event of the event journal carries (webhook payload `data.contentEvent`, a subscription's
+ * `ContentEvent`), as far as {@link tagsForEvent} reads them.
+ *
+ * @example
+ * ```ts
+ * import { tagsForEvent, type EventIds } from '@exponentialcms/client';
+ *
+ * const moved: EventIds = { objectId: 312, nodeIds: [868], oldParentNodeId: 556, newParentNodeId: 557 };
+ * tagsForEvent(moved); // ['c312', 'l868', 'pl556', 'l556', 'pl557', 'l557']
+ * ```
+ */
 export interface EventIds {
   objectId?: number | null;
   nodeIds?: number[] | null;
@@ -39,8 +75,19 @@ export interface EventIds {
 }
 
 /**
- * The tags to purge for an event: the object, its nodes and their parents (old and new parent of a move). A whole
- * cache clear (kind `clear`) purges `ez-all`.
+ * The cache tags to purge for an event: `c<object>`, `l<node>` for its nodes, `pl<parent>` and `l<parent>` for its
+ * parents (the old and the new one of a move). A `clear` event purges `ez-all`. An event with no ids gives `[]`.
+ *
+ * @param event - The event (its `event` kind and ids).
+ *
+ * @example
+ * ```ts
+ * import { tagsForEvent } from '@exponentialcms/client';
+ *
+ * tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], parentNodeIds: [556] }); // ['c312', 'l868', 'pl556', 'l556']
+ * tagsForEvent({ event: 'clear' });                                                        // ['ez-all']
+ * for (const tag of tagsForEvent({ objectId: 5 })) revalidateTag(tag);
+ * ```
  */
 export function tagsForEvent(event: EventIds & { event?: string }): string[] {
   if (event.event === 'clear') {
