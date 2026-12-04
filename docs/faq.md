@@ -65,4 +65,4 @@ Exponential 6.0 and later, with the GraphQL API switched on.
 [exponential-background.md](exponential-background.md).
 
 **Is it free?**
-Yes: GNU GPL v2.0 or later.
+Yes: GNU GPL v2.0 or later, GNU LGPL v2.1 or later, or MIT, at your choice (see [LICENSE](../LICENSE)).
