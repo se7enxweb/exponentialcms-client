@@ -41,3 +41,5 @@ export type { ContentEvent, JournalEventKind, SdkEventName, VerifyWebhookOptions
 export { readEventStream } from './sse.js';
 export type { ServerSentEvent, SubscribeOptions, SubscriptionEvent } from './sse.js';
 export { extractFiles, isFile, multipartBody } from './uploads.js';
+export { createWebhookReceiver, webhookResponse } from './receiver.js';
+export type { WebhookOutcome, WebhookReceiverOptions } from './receiver.js';

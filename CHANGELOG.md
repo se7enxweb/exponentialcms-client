@@ -10,4 +10,6 @@
 - Added: `subscribe()` over Server-Sent Events (graphql-sse) with `Last-Event-ID` resumption.
 - Added: files (Blob, File) in the variables of a mutation go out as a multipart request (GraphQL multipart
   request specification), for `uploadImage` and file fields.
+- Added: `createWebhookReceiver()` and `webhookResponse()`: a framework-neutral receiver of the webhooks for any route
+  that gets a Web Request (Nuxt, Astro, Remix, Hono, Workers).
 - Added: `verifyWebhook()` and `signWebhook()` (HMAC-SHA-256 with Web Crypto), `tagsForEvent()`, `sdkEventName()`.
