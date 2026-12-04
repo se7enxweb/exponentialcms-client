@@ -159,8 +159,8 @@ For adapters that write the headers of a page themselves:
 
 | Helper | What it does |
 |---|---|
-| `applyCacheTags(headers, tags, { cdn, prefix, status, overflowCacheControl })` | merges the tags of each query into the CDN's tag header; leaves private answers, answers with `Set-Cookie` and non-2xx answers untagged; on overflow drops the tags and every CDN cache header and sets `no-store` (or your value) |
-| `makePrivate(headers)` | `private, no-store`, no `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`, `Netlify-CDN-Cache-Control`, `Surrogate-Control`, `Edge-Control`, no tag header, `Vary: Cookie`: for previews and signed-in pages |
+| `applyCacheTags(headers, tags, { cdn, prefix, status, overflowCacheControl })` | merges the tags of each query into the CDN's tag header; leaves private answers, answers with `Set-Cookie` (made private) and non-2xx answers untagged; set Cache-Control before, never after; on overflow (remembered for the rest of the answer) drops the tags and every CDN cache header and sets `no-store` (or your value) |
+| `makePrivate(headers)` | `private, no-store`, no `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`, `Netlify-CDN-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`, no tag header, `Vary: Cookie`: for previews and signed-in pages |
 | `readBodyLimited(request, limitBytes)` | the body as bytes, at most `limitBytes` (declared or streamed); `BodyTooLargeError` beyond |
 
 The webhook receiver verifies the signature over the exact bytes received and refuses bodies over `maxBodyBytes`

@@ -35,7 +35,20 @@ test('applyCacheTags merges, never makes an answer more public, and falls back t
   const priv = new Headers({ 'Cache-Control': 'private', 'Cache-Tag': 'c1' });
   assert.equal(applyCacheTags(priv, ['c1'], { cdn: 'cloudflare' }), 'private');
   assert.equal(priv.get('Cache-Tag'), null);
-  assert.equal(applyCacheTags(new Headers({ 'Set-Cookie': 'a=1' }), ['c1']), 'private');
+  const cookie = new Headers({ 'Set-Cookie': 'a=1', 'Cache-Control': 'public, s-maxage=600' });
+  assert.equal(applyCacheTags(cookie, ['c1']), 'private');
+  assert.equal(cookie.get('Cache-Control'), 'private, no-store');
+  const privCdn = new Headers({ 'Cache-Control': 'private', 'CDN-Cache-Control': 'max-age=3600', 'X-Accel-Expires': '60' });
+  assert.equal(applyCacheTags(privCdn, ['c1']), 'private');
+  assert.equal(privCdn.get('CDN-Cache-Control'), null);
+  assert.equal(privCdn.get('X-Accel-Expires'), null);
+  const spoofed = new Headers({ 'X-Exponential-Tags-Overflow': '1', 'Cache-Control': 'public' });
+  assert.equal(applyCacheTags(spoofed, ['c1'], { cdn: 'cloudflare' }), 'tagged');
+  const appended = new Headers();
+  appended.append('Surrogate-Key', 'a b');
+  appended.append('Surrogate-Key', 'c d');
+  applyCacheTags(appended, ['e'], { cdn: 'fastly' });
+  assert.equal(appended.get('Surrogate-Key'), 'a b c d e');
   assert.equal(applyCacheTags(new Headers(), ['c1'], { status: 500 }), 'skipped');
   const big = new Headers({ 'Cache-Control': 'no-cache', 'CDN-Cache-Control': 'max-age=3600' });
   assert.equal(applyCacheTags(big, Array.from({ length: 3000 }, (_, i) => `c${i}`), { cdn: 'cloudflare' }), 'overflow');
@@ -43,13 +56,15 @@ test('applyCacheTags merges, never makes an answer more public, and falls back t
   assert.equal(big.get('CDN-Cache-Control'), null);
   assert.equal(big.get('Cache-Tag'), null);
   // no-store after the overflow: a later query of the page never tags it again
-  assert.notEqual(applyCacheTags(big, ['c1'], { cdn: 'cloudflare' }), 'tagged');
+  big.set('Cache-Control', 'public, max-age=600');
+  assert.equal(applyCacheTags(big, ['c1'], { cdn: 'cloudflare' }), 'overflow');
+  assert.equal(big.get('Cache-Control'), 'no-store');
   const custom = new Headers();
   assert.equal(applyCacheTags(custom, Array.from({ length: 3000 }, (_, i) => `c${i}`), { cdn: 'cloudflare', overflowCacheControl: 'public, max-age=30' }), 'overflow');
   assert.equal(applyCacheTags(custom, ['c1'], { cdn: 'cloudflare' }), 'overflow');
   assert.equal(custom.get('Cache-Tag'), null);
   assert.equal(big.get('Cache-Tag'), null);
-  assert.throws(() => applyCacheTags(new Headers(), ['c1'], { prefix: 'a b' }), /prefix/);
+  assert.throws(() => applyCacheTags(new Headers({ 'Cache-Control': 'private' }), ['c1'], { prefix: 'a b' }), /prefix/);
 });
 
 test('the receiver verifies the exact bytes and limits the body', async () => {
@@ -68,4 +83,17 @@ test('the receiver verifies the exact bytes and limits the body', async () => {
   assert.equal(big.status, 413);
   assert.equal(webhookResponse(big).status, 413);
   assert.throws(() => createWebhookReceiver({ secret, invalidate: () => undefined, maxBodyBytes: Number.NaN }), /maxBodyBytes/);
+});
+
+test('review: Content-Length is read only when it is a plain number; invalid UTF-8 is not JSON', async () => {
+  const r = new Request('https://s/', { method: 'POST', body: 'ab', headers: { 'Content-Length': '1e3' } });
+  assert.equal((await readBodyLimited(r, 20)).byteLength, 2);
+  const secret = 'k';
+  const ts = String(Math.floor(Date.now() / 1000));
+  const bytes = new Uint8Array([0x7b, 0xff, 0x7d]);
+  const sig = await signWebhook(secret, ts, bytes);
+  const out = await createWebhookReceiver({ secret, invalidate: () => undefined })(
+    new Request('https://s/', { method: 'POST', body: bytes, headers: { 'X-Exponential-Timestamp': ts, 'X-Exponential-Signature': sig } }),
+  );
+  assert.equal(out.status, 400);
 });

@@ -66,7 +66,7 @@ export function createWebhookReceiver(options: WebhookReceiverOptions): (request
     }
     let payload: WebhookPayload;
     try {
-      payload = JSON.parse(new TextDecoder().decode(body)) as WebhookPayload;
+      payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as WebhookPayload;
     } catch {
       return { status: 400, reason: 'not JSON' };
     }

@@ -288,7 +288,8 @@ export async function readBodyLimited(request: Request, limitBytes = 1_048_576):
   if (!Number.isInteger(limitBytes) || limitBytes < 1) {
     throw new TypeError('limitBytes is a positive integer');
   }
-  const declared = Number(request.headers.get('Content-Length') ?? '');
+  const raw = request.headers.get('Content-Length');
+  const declared = raw !== null && /^\s*\d+\s*$/.test(raw) ? Number(raw) : Number.NaN;
   if (Number.isFinite(declared) && declared > limitBytes) {
     throw new BodyTooLargeError(limitBytes);
   }
@@ -328,6 +329,7 @@ export const CDN_CACHE_CONTROL_HEADERS: readonly string[] = [
   'Netlify-CDN-Cache-Control',
   'Surrogate-Control',
   'Edge-Control',
+  'X-Accel-Expires',
 ];
 
 /** The tag headers of every CDN cdnCacheTagHeaders() writes. */
@@ -366,28 +368,47 @@ export interface ApplyCacheTagsOptions {
   overflowCacheControl?: string;
 }
 
+/** Headers objects whose tags did not fit: they stay untagged for the rest of the answer (no marker header). */
+const overflowed = new WeakMap<Headers, string>();
+
+function enforceOverflow(headers: Headers, cacheControl: string): void {
+  for (const name of [...CDN_CACHE_CONTROL_HEADERS, ...CDN_TAG_HEADERS]) headers.delete(name);
+  headers.set('Cache-Control', cacheControl);
+}
+
 /**
- * Tags an answer for the CDN, merging with the tags it already carries (call it once per query of a page). It never
- * makes an answer more public than it is:
- * - a private answer (Cache-Control private or no-store) or one that sets a cookie gets no tags: `private`;
+ * Tags an answer for the CDN, merging with the tags it already carries (call it once per query of a page, and set
+ * Cache-Control before, never after). It never makes an answer more public than it is:
+ * - an answer whose tags overflowed before stays untagged, with its overflow Cache-Control: `overflow`;
+ * - a private answer (Cache-Control private or no-store) loses every tag and CDN cache header; one that sets a
+ *   cookie is made private (makePrivate): `private`;
  * - an answer that is not 2xx is left alone: `skipped`;
  * - tags that do not fit one header remove the tag header and every CDN cache header, and set overflowCacheControl
- *   (default no-store): `overflow`. An answer that overflowed once stays untagged.
+ *   (default no-store): `overflow`.
  */
 export function applyCacheTags(headers: Headers, tags: Iterable<string>, options: ApplyCacheTagsOptions = {}): 'tagged' | 'private' | 'skipped' | 'overflow' {
-  const cdn = options.cdn ?? 'exponential';
-  const spec = CDN_HEADERS[cdn];
-  const status = options.status ?? 200;
-  if (status < 200 || status > 299) return 'skipped';
-  if (isPrivateCacheControl(headers.get('Cache-Control')) || headers.has('Set-Cookie')) {
-    for (const name of CDN_TAG_HEADERS) headers.delete(name);
-    return 'private';
-  }
-  if (headers.get('X-Exponential-Tags-Overflow') === '1') return 'overflow';
   if (options.prefix && !CDN_TAG.test(options.prefix)) {
     throw new TypeError('a tag prefix holds letters, digits, _ . and - only');
   }
-  const existing = (headers.get(spec.name) ?? '').split(spec.separator === ',' ? ',' : /\s+/).map((t) => t.trim()).filter(Boolean);
+  const cdn = options.cdn ?? 'exponential';
+  const spec = CDN_HEADERS[cdn];
+  const status = options.status ?? 200;
+  const earlier = overflowed.get(headers);
+  if (earlier !== undefined) {
+    enforceOverflow(headers, earlier);
+    return 'overflow';
+  }
+  if (headers.has('Set-Cookie')) {
+    makePrivate(headers);
+    return 'private';
+  }
+  if (isPrivateCacheControl(headers.get('Cache-Control'))) {
+    for (const name of [...CDN_CACHE_CONTROL_HEADERS, ...CDN_TAG_HEADERS]) headers.delete(name);
+    return 'private';
+  }
+  if (status < 200 || status > 299) return 'skipped';
+  // Headers.get() joins repeated values with ", ": split on spaces and commas for every CDN
+  const existing = (headers.get(spec.name) ?? '').split(/[\s,]+/).filter(Boolean);
   const prefixed = [...tags].map((t) => (options.prefix ?? '') + t);
   try {
     const next = cdnCacheTagHeaders([...existing, ...prefixed], cdn);
@@ -396,10 +417,9 @@ export function applyCacheTags(headers: Headers, tags: Iterable<string>, options
     return 'tagged';
   } catch (error) {
     if (!(error instanceof CacheTagOverflowError)) throw error;
-    headers.delete(spec.name);
-    for (const name of CDN_CACHE_CONTROL_HEADERS) headers.delete(name);
-    headers.set('Cache-Control', options.overflowCacheControl ?? 'no-store');
-    headers.set('X-Exponential-Tags-Overflow', '1');
+    const cacheControl = options.overflowCacheControl ?? 'no-store';
+    overflowed.set(headers, cacheControl);
+    enforceOverflow(headers, cacheControl);
     return 'overflow';
   }
 }
