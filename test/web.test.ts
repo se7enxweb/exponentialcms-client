@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CacheTagOverflowError,
+  ExponentialGraphQLError,
   cdnCacheTagHeaders,
   createPreviewExitHandler,
   createPreviewHandler,
@@ -63,7 +65,8 @@ test('createPreviewHandler checks the token, sets the cookie and redirects on th
       seen.push(v);
       if (v?.['token'] === 'good') return { preview: { id: 1 } } as T;
       if (v?.['token'] === 'none') return { preview: null } as T;
-      throw new Error('expired');
+      if (v?.['token'] === 'old') throw new ExponentialGraphQLError([{ message: 'expired' }], null);
+      throw new Error('network down');
     },
   };
   const handler = createPreviewHandler({ client });
@@ -77,10 +80,12 @@ test('createPreviewHandler checks the token, sets the cookie and redirects on th
   assert.doesNotMatch(to.headers.get('Set-Cookie') ?? '', /Secure/);
   assert.equal((await handler(new Request('https://s/p?token=none'))).status, 401);
   assert.equal((await handler(new Request('https://s/p?token=old'))).status, 401);
+  assert.equal((await handler(new Request('https://s/p?token=down'))).status, 503);
   assert.equal((await handler(new Request('https://s/p?token=a;b'))).status, 400);
   assert.equal((await handler(new Request('https://s/p'))).status, 400);
   assert.equal((await handler(new Request('https://s/p?token=good', { method: 'POST' }))).status, 405);
-  assert.equal(seen.length, 4);
+  assert.equal(seen.length, 5);
+  assert.throws(() => createPreviewHandler({ client, maxAgeSeconds: Number.NaN }), /finite/);
   assert.throws(() => createPreviewHandler({ client, cookieName: 'a;b' }), /cookie name/);
   assert.throws(() => createPreviewHandler({ client, path: '/a;b' }), /cookie path/);
 });
@@ -98,4 +103,28 @@ test('cdnCacheTagHeaders writes the header of each CDN', () => {
   assert.deepEqual(cdnCacheTagHeaders(['ez-all'], 'akamai'), { 'Edge-Cache-Tag': 'ez-all' });
   assert.deepEqual(cdnCacheTagHeaders(['c1']), { 'X-Exponential-Cache-Tags': 'c1' });
   assert.deepEqual(cdnCacheTagHeaders([], 'cloudflare'), {});
+});
+
+test('imageAttributes: srcset widths are positive integers, alt falls back when empty', () => {
+  const image = {
+    alt: '',
+    variations: [
+      { alias: 'a', url: '/a.jpg', width: 10, height: 10 },
+      { alias: 'neg', url: '/n.jpg', width: -3, height: 1 },
+      { alias: 'frac', url: '/f.jpg', width: 1.5, height: 1 },
+      { alias: 'ctl', url: '/c\u0001.jpg', width: 20, height: 1 },
+    ],
+  };
+  const attrs = imageAttributes(image, 'a', { srcSetAliases: ['a', 'neg', 'frac', 'ctl'], alt: 'fallback' });
+  assert.equal(attrs?.srcset, '/a.jpg 10w');
+  assert.equal(attrs?.alt, 'fallback');
+});
+
+test('cdnCacheTagHeaders refuses what a CDN would read only in part', () => {
+  const many = Array.from({ length: 3000 }, (_, i) => `c${i}`);
+  assert.throws(() => cdnCacheTagHeaders(many, 'fastly'), CacheTagOverflowError);
+  assert.throws(() => cdnCacheTagHeaders(['c1'], 'cloudflare', 'a b'), /prefix/);
+  const long = 'x'.repeat(129);
+  assert.deepEqual(cdnCacheTagHeaders([long, 'c1'], 'akamai'), { 'Edge-Cache-Tag': 'c1' });
+  assert.deepEqual(cdnCacheTagHeaders([long], 'cloudflare'), { 'Cache-Tag': long });
 });

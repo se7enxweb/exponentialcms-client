@@ -44,6 +44,7 @@ export { extractFiles, isFile, multipartBody } from './uploads.js';
 export { createWebhookReceiver, webhookResponse } from './receiver.js';
 export type { WebhookOutcome, WebhookReceiverOptions } from './receiver.js';
 export {
+  CacheTagOverflowError,
   PREVIEW_COOKIE,
   cdnCacheTagHeaders,
   createPreviewExitHandler,

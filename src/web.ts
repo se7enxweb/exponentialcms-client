@@ -10,6 +10,7 @@
  */
 
 import type { ExponentialClient } from './client.js';
+import { ExponentialGraphQLError } from './errors.js';
 
 export const PREVIEW_COOKIE = 'exp_preview';
 
@@ -39,7 +40,11 @@ export function safeRedirectPath(to: string | null | undefined): string {
   return out.startsWith('//') || out.startsWith('/\\') ? '/' : out;
 }
 
-/** An image address that is safe in src: http(s) or a path on the site; anything else (javascript:, data:) is not. */
+/**
+ * An image address that is safe in src: http(s) or a path on the site; anything else (javascript:, data:) is not.
+ * The result is a URL, not HTML: set it as an attribute through your framework (which escapes it), or escape it
+ * yourself before you paste it into an HTML string.
+ */
 export function safeImageUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -83,11 +88,20 @@ export function imageAttributes(
   const srcset = (options.srcSetAliases ?? [])
     .map((name) => variations.find((v) => v.alias === name))
     .filter((v): v is { alias: string; url: string; width: number; height: number | null } =>
-      Boolean(v?.url && v.width && safeImageUrl(v.url) !== null && !/[\s,]/.test(v.url.trim())),
+      Boolean(
+        v?.url &&
+          typeof v.width === 'number' &&
+          Number.isInteger(v.width) &&
+          v.width > 0 &&
+          safeImageUrl(v.url) !== null &&
+          // eslint-disable-next-line no-control-regex -- a srcset entry is a URL without spaces, commas or controls
+          !/[\s,\u0000-\u001f\u007f]/.test(v.url.trim()),
+      ),
     )
     .map((v) => `${v.url.trim()} ${v.width}w`)
     .join(', ');
-  const out: ImageAttributes = { src, alt: image?.alt ?? options.alt ?? '' };
+  // options.alt is the fallback for an image without alternative text (an empty alt counts as none)
+  const out: ImageAttributes = { src, alt: image?.alt || options.alt || '' };
   if (main.width) out.width = main.width;
   if (main.height) out.height = main.height;
   if (srcset) {
@@ -144,7 +158,11 @@ export function createPreviewHandler(options: PreviewHandlerOptions): (request: 
   }
   const refuse = (text: string, status: number) =>
     new Response(text, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' } });
-  const maxAge = Math.max(1, Math.floor(options.maxAgeSeconds ?? 600));
+  const seconds = options.maxAgeSeconds ?? 600;
+  if (!Number.isFinite(seconds)) {
+    throw new TypeError('maxAgeSeconds is a finite number of seconds');
+  }
+  const maxAge = Math.max(1, Math.floor(seconds));
   return async (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return refuse('GET only', 405);
@@ -162,8 +180,11 @@ export function createPreviewHandler(options: PreviewHandlerOptions): (request: 
       if (!data.preview) {
         return refuse('the preview token is not valid', 401);
       }
-    } catch {
-      return refuse('the preview token is not valid or has expired', 401);
+    } catch (error) {
+      // the site refused the token (a GraphQL error) or could not be asked (network, 5xx, rate limit, timeout)
+      return error instanceof ExponentialGraphQLError
+        ? refuse('the preview token is not valid or has expired', 401)
+        : refuse('the site could not check the preview token, try again', 503);
     }
     const secure = (options.secure ?? url.protocol === 'https:') ? '; Secure' : '';
     return new Response(null, {
@@ -201,23 +222,51 @@ export function createPreviewExitHandler(options: { cookieName?: string; path?: 
 /** The CDNs whose tag header is known: Cloudflare Cache-Tag, Fastly Surrogate-Key, Netlify-Cache-Tag, Akamai Edge-Cache-Tag. */
 export type CdnName = 'cloudflare' | 'fastly' | 'netlify' | 'akamai' | 'exponential';
 
-const CDN_HEADERS: Record<CdnName, { name: string; separator: string }> = {
-  cloudflare: { name: 'Cache-Tag', separator: ',' },
-  fastly: { name: 'Surrogate-Key', separator: ' ' },
-  netlify: { name: 'Netlify-Cache-Tag', separator: ',' },
-  akamai: { name: 'Edge-Cache-Tag', separator: ',' },
-  exponential: { name: 'X-Exponential-Cache-Tags', separator: ' ' },
+/**
+ * Header name, separator and limits. The limits are deliberately below the vendors' documented ones (Cloudflare and
+ * Fastly read at most 16 KB of tags, Akamai 128 characters per tag), so a header this function writes is read whole.
+ */
+const CDN_HEADERS: Record<CdnName, { name: string; separator: string; maxTag: number; maxHeader: number }> = {
+  cloudflare: { name: 'Cache-Tag', separator: ',', maxTag: 1024, maxHeader: 16_000 },
+  fastly: { name: 'Surrogate-Key', separator: ' ', maxTag: 1024, maxHeader: 16_000 },
+  netlify: { name: 'Netlify-Cache-Tag', separator: ',', maxTag: 1024, maxHeader: 16_000 },
+  akamai: { name: 'Edge-Cache-Tag', separator: ',', maxTag: 128, maxHeader: 16_000 },
+  exponential: { name: 'X-Exponential-Cache-Tags', separator: ' ', maxTag: 1024, maxHeader: 16_000 },
 };
 
-const CDN_TAG = /^[A-Za-z0-9_.-]{1,200}$/;
+const CDN_TAG = /^[A-Za-z0-9_.-]+$/;
+
+/** A page shows more tags than one CDN header can carry: cache it for a short time only, or not at all. */
+export class CacheTagOverflowError extends RangeError {
+  constructor(
+    readonly cdn: CdnName,
+    readonly length: number,
+  ) {
+    super(`${length} characters of cache tags do not fit into one ${CDN_HEADERS[cdn].name} header`);
+    this.name = 'CacheTagOverflowError';
+  }
+}
 
 /**
  * The header that tags a page in a CDN, from the cache tags of the answers it shows (ClientResult.cacheTags), each
- * with an optional prefix (several sites in one CDN zone). Tags that are not plain names are left out; an empty list
- * gives no header.
+ * with an optional prefix (several sites in one CDN zone; letters, digits, _ . and - only). Tags that are not plain
+ * names are left out; an empty list gives no header.
+ *
+ * Tags are never cut: a header the CDN would read only in part means a purge that misses the page. When the tags do
+ * not fit, it throws CacheTagOverflowError; catch it and send the page with a short max-age (or no-store) instead.
  */
 export function cdnCacheTagHeaders(tags: Iterable<string>, cdn: CdnName = 'exponential', prefix = ''): Record<string, string> {
-  const { name, separator } = CDN_HEADERS[cdn];
-  const out = [...new Set([...tags].map((t) => prefix + t))].filter((t) => CDN_TAG.test(t));
-  return out.length === 0 ? {} : { [name]: out.join(separator) };
+  const spec = CDN_HEADERS[cdn];
+  if (prefix !== '' && !CDN_TAG.test(prefix)) {
+    throw new TypeError('a tag prefix holds letters, digits, _ . and - only');
+  }
+  const out = [...new Set([...tags].map((t) => prefix + t))].filter((t) => CDN_TAG.test(t) && t.length <= spec.maxTag);
+  if (out.length === 0) {
+    return {};
+  }
+  const value = out.join(spec.separator);
+  if (value.length > spec.maxHeader) {
+    throw new CacheTagOverflowError(cdn, value.length);
+  }
+  return { [spec.name]: value };
 }

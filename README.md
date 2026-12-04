@@ -5,7 +5,7 @@ maintained PHP CMS. It runs wherever the standard `fetch` does: Node.js 20 and l
 and other edge runtimes, and modern browsers. ESM and CommonJS builds, strict TypeScript types, no runtime
 dependencies.
 
-> Status: 0.1.0, not published yet. The API may still change before the first release.
+> Status: 1.0.0, not published yet. The API may still change before the first release.
 
 ## What it does
 
@@ -144,6 +144,16 @@ const img = imageAttributes(article.image, 'medium', { srcSetAliases: ['medium',
 | `safeRedirectPath(to)` | a path on this site, never another host (dot segments, backslashes and control characters refused) |
 | `safeImageUrl(url)`, `imageAttributes(image, alias, options)` | `<img>` attributes of an image alias with a srcset; `javascript:` and `data:` never pass |
 | `cdnCacheTagHeaders(tags, cdn, prefix?)` | `Cache-Tag` (Cloudflare), `Surrogate-Key` (Fastly), `Netlify-Cache-Tag`, `Edge-Cache-Tag` (Akamai), or `X-Exponential-Cache-Tags` |
+
+- **Behind a proxy that ends TLS**, the request your route sees is `http:`, so pass `secure: true` to
+  `createPreviewHandler`, or the cookie goes out without `Secure`.
+- **Cookie tossing:** on a site whose sibling subdomains you do not control, name the cookie `__Host-exp_preview`
+  (`cookieName` of both handlers and `previewTokenFromRequest`): browsers then accept it only with `Secure`, `Path=/`
+  and no `Domain`, so another subdomain cannot plant one.
+- A token the site refuses answers 401; a site that cannot be asked (network, 5xx, rate limit) answers 503.
+- Tags are never cut. When a page shows more tags than one CDN header can carry (about 16 KB; Akamai: 128 characters
+  per tag), `cdnCacheTagHeaders` throws `CacheTagOverflowError`: send that page with a short `max-age` instead.
+- `safeImageUrl` returns a URL, not HTML: set it as an attribute through your framework, which escapes it.
 
 ## Persisted queries
 
