@@ -388,6 +388,7 @@ interface RequestContext {
     body: string | FormData | undefined;
     attempt: number;
     operationName: string | undefined;
+    meta?: Readonly<Record<string, string>>;
 }
 ```
 
@@ -399,6 +400,7 @@ interface RequestContext {
 | `body` | `string \| FormData \| undefined` |  | The body: JSON, or the multipart form of a request with files. |
 | `attempt` | `number` |  |  |
 | `operationName` | `string \| undefined` |  |  |
+| `meta?` | `Readonly<Record<string, string>>` |  | `RequestOptions.meta` of this request, for middleware only (never sent to the server); absent when the request had none. |
 
 **Example**
 
@@ -427,6 +429,7 @@ interface RequestOptions {
     headers?: Record<string, string>;
     mutation?: boolean;
     method?: 'GET' | 'POST';
+    meta?: Record<string, string>;
 }
 ```
 
@@ -438,6 +441,7 @@ interface RequestOptions {
 | `headers?` | `Record<string, string>` |  | Headers of this request only. |
 | `mutation?` | `boolean` |  | Treat the request as a mutation (never retried unless retryMutations); default: read from the document. |
 | `method?` | `'GET' \| 'POST'` |  | Send a query as GET (cacheable by proxies; the default for persisted queries). |
+| `meta?` | `Record<string, string>` |  | Labels for middleware only, such as the component that asked (`{ component: 'ArticleList' }`). Middleware sees them as `context.meta`; they are never sent to the server. |
 
 **Example**
 
@@ -449,6 +453,7 @@ const result = await client.execute('query Menu { siteaccess { name } }', undefi
   method: 'GET',             // a query in the address (cacheable by proxies)
   headers: { 'X-Debug': '1' },
   allowPartial: true,        // return data together with errors instead of throwing
+  meta: { component: 'Menu' }, // seen by middleware (devtools), never sent
 });
 ```
 
@@ -464,6 +469,7 @@ interface ResponseContext {
     status: number;
     headers: Headers;
     durationMs: number;
+    meta?: Readonly<Record<string, string>>;
 }
 ```
 
@@ -473,6 +479,7 @@ interface ResponseContext {
 | `status` | `number` |  |  |
 | `headers` | `Headers` |  |  |
 | `durationMs` | `number` |  |  |
+| `meta?` | `Readonly<Record<string, string>>` |  | The same as `request.meta`: `RequestOptions.meta` of the request, never sent to the server. |
 
 **Example**
 
