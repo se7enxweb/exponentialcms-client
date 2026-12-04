@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/client",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Typed, dependency-free client for the Exponential CMS GraphQL API: siteaccesses, API keys and OAuth tokens, retries that honor Retry-After, request shield detection, cache tags, signed webhooks and Server-Sent Events.",
   "keywords": [
     "exponential",
