@@ -5,6 +5,7 @@
  */
 
 import { tagsForEvent } from './cache-tags.js';
+import { BodyTooLargeError, readBodyLimited } from './web.js';
 import { sdkEventName, verifyWebhook, type ContentEvent, type WebhookPayload } from './events.js';
 
 export interface WebhookReceiverOptions {
@@ -20,12 +21,14 @@ export interface WebhookReceiverOptions {
   toleranceSeconds?: number;
   /** Deliveries remembered to drop a repeated one (default 1000; 0: none). */
   rememberDeliveries?: number;
+  /** The largest body read, in bytes (default 1 048 576); a larger one answers 413. */
+  maxBodyBytes?: number;
 }
 
 export type WebhookOutcome =
   | { status: 204; tags: string[]; name: string }
   | { status: 200; duplicate: true }
-  | { status: 400 | 401 | 405; reason: string };
+  | { status: 400 | 401 | 405 | 413; reason: string };
 
 /** The receiver: (request) => outcome. A failure of invalidate() is thrown, and the sender's retry is not a duplicate. */
 export function createWebhookReceiver(options: WebhookReceiverOptions): (request: Request) => Promise<WebhookOutcome> {
@@ -33,13 +36,24 @@ export function createWebhookReceiver(options: WebhookReceiverOptions): (request
     throw new TypeError('A webhook receiver needs the signing secret of the end point');
   }
   const remember = Math.max(0, options.rememberDeliveries ?? 1000);
+  const maxBody = options.maxBodyBytes ?? 1_048_576;
+  if (!Number.isInteger(maxBody) || maxBody < 1) {
+    throw new TypeError('maxBodyBytes is a positive integer');
+  }
   const seen = new Set<string>();
   const prefix = options.tagPrefix ?? '';
   return async (request) => {
     if (request.method !== 'POST') {
       return { status: 405, reason: 'POST only' };
     }
-    const body = await request.text();
+    // the signature covers the bytes as sent: verify over them, not over decoded text (a BOM or an invalid byte would change it)
+    let body: Uint8Array;
+    try {
+      body = await readBodyLimited(request, maxBody);
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) return { status: 413, reason: error.message };
+      throw error;
+    }
     const check = await verifyWebhook({
       secret: options.secret,
       timestamp: request.headers.get('X-Exponential-Timestamp'),
@@ -52,7 +66,7 @@ export function createWebhookReceiver(options: WebhookReceiverOptions): (request
     }
     let payload: WebhookPayload;
     try {
-      payload = JSON.parse(body) as WebhookPayload;
+      payload = JSON.parse(new TextDecoder().decode(body)) as WebhookPayload;
     } catch {
       return { status: 400, reason: 'not JSON' };
     }

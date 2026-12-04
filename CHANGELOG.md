@@ -2,6 +2,8 @@
 
 ## 1.0.0 (not released yet)
 
+- Added: `applyCacheTags()`, `makePrivate()`, `readBodyLimited()`, `CDN_CACHE_CONTROL_HEADERS`; the webhook receiver verifies over the
+  raw bytes and limits the body (`maxBodyBytes`, 413).
 - Added: web route helpers: `createPreviewHandler()`, `createPreviewExitHandler()`, `previewTokenFromRequest()`, `safeRedirectPath()`,
   `safeImageUrl()`, `imageAttributes()`, `cdnCacheTagHeaders()` (Cloudflare, Fastly, Netlify, Akamai).
 - Added: `createClient()` with siteaccesses (`X-Siteaccess`), API keys, OAuth bearer tokens with refresh on 401,

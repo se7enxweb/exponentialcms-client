@@ -270,3 +270,136 @@ export function cdnCacheTagHeaders(tags: Iterable<string>, cdn: CdnName = 'expon
   }
   return { [spec.name]: value };
 }
+
+/** A request body larger than the limit (answer 413). */
+export class BodyTooLargeError extends RangeError {
+  constructor(readonly limitBytes: number) {
+    super(`the body is larger than ${limitBytes} bytes`);
+    this.name = 'BodyTooLargeError';
+  }
+}
+
+/**
+ * The body of a Web Request as bytes, at most limitBytes (a positive integer; default 1 MB): a larger declared
+ * Content-Length is refused before reading, and a stream (chunked, or a Content-Length that lies) is cut off as soon
+ * as it passes the limit. Throws BodyTooLargeError.
+ */
+export async function readBodyLimited(request: Request, limitBytes = 1_048_576): Promise<Uint8Array> {
+  if (!Number.isInteger(limitBytes) || limitBytes < 1) {
+    throw new TypeError('limitBytes is a positive integer');
+  }
+  const declared = Number(request.headers.get('Content-Length') ?? '');
+  if (Number.isFinite(declared) && declared > limitBytes) {
+    throw new BodyTooLargeError(limitBytes);
+  }
+  if (!request.body) {
+    return new Uint8Array(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limitBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new BodyTooLargeError(limitBytes);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Headers by which a CDN decides on its own whether to keep an answer, whatever Cache-Control says: a private answer
+ * must carry none of them.
+ */
+export const CDN_CACHE_CONTROL_HEADERS: readonly string[] = [
+  'CDN-Cache-Control',
+  'Cloudflare-CDN-Cache-Control',
+  'Vercel-CDN-Cache-Control',
+  'Netlify-CDN-Cache-Control',
+  'Surrogate-Control',
+  'Edge-Control',
+];
+
+/** The tag headers of every CDN cdnCacheTagHeaders() writes. */
+export const CDN_TAG_HEADERS: readonly string[] = Object.values(CDN_HEADERS).map((h) => h.name);
+
+/** Cache-Control says the answer is for one visitor or for nobody (private, no-store). */
+export function isPrivateCacheControl(value: string | null | undefined): boolean {
+  return !!value && /(^|[\s,])(private|no-store)([\s,=]|$)/i.test(value);
+}
+
+function addVary(headers: Headers, name: string): void {
+  const current = headers.get('Vary');
+  if (current === '*') return;
+  const names = (current ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  if (!names.some((n) => n.toLowerCase() === name.toLowerCase())) names.push(name);
+  headers.set('Vary', names.join(', '));
+}
+
+/**
+ * Makes an answer private (a preview, a signed-in page): Cache-Control: private, no-store, no CDN cache header and no
+ * tag header, and Vary: Cookie (the answer depends on the cookie).
+ */
+export function makePrivate(headers: Headers): void {
+  headers.set('Cache-Control', 'private, no-store');
+  for (const name of [...CDN_CACHE_CONTROL_HEADERS, ...CDN_TAG_HEADERS]) headers.delete(name);
+  addVary(headers, 'Cookie');
+}
+
+export interface ApplyCacheTagsOptions {
+  cdn?: CdnName;
+  /** Prefix of every tag (several sites in one CDN zone). */
+  prefix?: string;
+  /** The status of the answer: only 2xx answers are tagged (default 200). */
+  status?: number;
+  /** Cache-Control when the tags do not fit one header (default no-store: nothing caches what cannot be purged). */
+  overflowCacheControl?: string;
+}
+
+/**
+ * Tags an answer for the CDN, merging with the tags it already carries (call it once per query of a page). It never
+ * makes an answer more public than it is:
+ * - a private answer (Cache-Control private or no-store) or one that sets a cookie gets no tags: `private`;
+ * - an answer that is not 2xx is left alone: `skipped`;
+ * - tags that do not fit one header remove the tag header and every CDN cache header, and set overflowCacheControl
+ *   (default no-store): `overflow`. An answer that overflowed once stays untagged.
+ */
+export function applyCacheTags(headers: Headers, tags: Iterable<string>, options: ApplyCacheTagsOptions = {}): 'tagged' | 'private' | 'skipped' | 'overflow' {
+  const cdn = options.cdn ?? 'exponential';
+  const spec = CDN_HEADERS[cdn];
+  const status = options.status ?? 200;
+  if (status < 200 || status > 299) return 'skipped';
+  if (isPrivateCacheControl(headers.get('Cache-Control')) || headers.has('Set-Cookie')) {
+    for (const name of CDN_TAG_HEADERS) headers.delete(name);
+    return 'private';
+  }
+  if (headers.get('X-Exponential-Tags-Overflow') === '1') return 'overflow';
+  if (options.prefix && !CDN_TAG.test(options.prefix)) {
+    throw new TypeError('a tag prefix holds letters, digits, _ . and - only');
+  }
+  const existing = (headers.get(spec.name) ?? '').split(spec.separator === ',' ? ',' : /\s+/).map((t) => t.trim()).filter(Boolean);
+  const prefixed = [...tags].map((t) => (options.prefix ?? '') + t);
+  try {
+    const next = cdnCacheTagHeaders([...existing, ...prefixed], cdn);
+    headers.delete(spec.name);
+    for (const [name, value] of Object.entries(next)) headers.set(name, value);
+    return 'tagged';
+  } catch (error) {
+    if (!(error instanceof CacheTagOverflowError)) throw error;
+    headers.delete(spec.name);
+    for (const name of CDN_CACHE_CONTROL_HEADERS) headers.delete(name);
+    headers.set('Cache-Control', options.overflowCacheControl ?? 'no-store');
+    headers.set('X-Exponential-Tags-Overflow', '1');
+    return 'overflow';
+  }
+}

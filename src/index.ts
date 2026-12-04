@@ -56,3 +56,13 @@ export {
   safeRedirectPath,
 } from './web.js';
 export type { CdnName, ImageAttributes, ImageValueLike, PreviewHandlerOptions } from './web.js';
+export {
+  BodyTooLargeError,
+  CDN_CACHE_CONTROL_HEADERS,
+  CDN_TAG_HEADERS,
+  applyCacheTags,
+  isPrivateCacheControl,
+  makePrivate,
+  readBodyLimited,
+} from './web.js';
+export type { ApplyCacheTagsOptions } from './web.js';
