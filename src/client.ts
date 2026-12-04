@@ -118,6 +118,11 @@ export interface RequestContext {
   body: string | FormData | undefined;
   attempt: number;
   operationName: string | undefined;
+  /**
+   * `RequestOptions.meta` of this request, for middleware only (never sent to the server); absent when the request
+   * had none.
+   */
+  meta?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -139,6 +144,8 @@ export interface ResponseContext {
   status: number;
   headers: Headers;
   durationMs: number;
+  /** The same as `request.meta`: `RequestOptions.meta` of the request, never sent to the server. */
+  meta?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -217,6 +224,7 @@ export interface ClientOptions {
  *   method: 'GET',             // a query in the address (cacheable by proxies)
  *   headers: { 'X-Debug': '1' },
  *   allowPartial: true,        // return data together with errors instead of throwing
+ *   meta: { component: 'Menu' }, // seen by middleware (devtools), never sent
  * });
  * ```
  */
@@ -232,6 +240,11 @@ export interface RequestOptions {
   mutation?: boolean;
   /** Send a query as GET (cacheable by proxies; the default for persisted queries). */
   method?: 'GET' | 'POST';
+  /**
+   * Labels for middleware only, such as the component that asked (`{ component: 'ArticleList' }`). Middleware sees
+   * them as `context.meta`; they are never sent to the server.
+   */
+  meta?: Record<string, string>;
 }
 
 /**
@@ -669,6 +682,7 @@ export class ExponentialClient {
       body: payload,
       attempt,
       operationName: typeof body['operationName'] === 'string' ? body['operationName'] : undefined,
+      ...(options.meta === undefined ? {} : { meta: Object.freeze({ ...options.meta }) }),
     };
     for (const middleware of this.options.middleware ?? []) {
       await middleware.onRequest?.(context);
@@ -715,7 +729,13 @@ export class ExponentialClient {
       options.signal?.removeEventListener('abort', onAbort);
     }
     for (const middleware of this.options.middleware ?? []) {
-      await middleware.onResponse?.({ request: context, status: response.status, headers: response.headers, durationMs: Date.now() - started });
+      await middleware.onResponse?.({
+        request: context,
+        status: response.status,
+        headers: response.headers,
+        durationMs: Date.now() - started,
+        ...(context.meta === undefined ? {} : { meta: context.meta }),
+      });
     }
     return this.read<TData>(response, text, options);
   }

@@ -230,6 +230,49 @@ test('middleware sees each request and answer', async () => {
   assert.deepEqual(seen, ['request POST', 'response 200 00-1-2-01']);
 });
 
+test('meta reaches every middleware hook and is never sent', async () => {
+  const seen: unknown[] = [];
+  const { fetch, calls } = fakeFetch([json({ data: { a: 1 } }), json({ data: { a: 1 } })]);
+  const client = createClient({
+    url: 'https://example.com',
+    fetch,
+    middleware: [
+      {
+        onRequest: (context) => {
+          seen.push(['request', context.meta]);
+        },
+        onResponse: (context) => {
+          seen.push(['response', context.meta, context.request.meta]);
+        },
+      },
+    ],
+  });
+  const meta = { component: 'ArticleList', label: 'news' };
+  await client.request('{ a }', undefined, { meta });
+  assert.deepEqual(seen, [['request', meta], ['response', meta, meta]]);
+  assert.ok(!String(calls[0]?.init.body).includes('ArticleList'));
+  assert.ok(!JSON.stringify(calls[0]?.init.headers).includes('ArticleList'));
+  await client.request('{ a }', undefined, { meta, method: 'GET' });
+  assert.ok(!(calls[1]?.url ?? '').includes('ArticleList'));
+});
+
+test('a request without meta gives middleware none, and a hook cannot change the caller\'s meta', async () => {
+  const seen: unknown[] = [];
+  const { fetch } = fakeFetch([json({ data: { a: 1 } }), json({ data: { a: 1 } })]);
+  const client = createClient({
+    url: 'https://example.com',
+    fetch,
+    middleware: [{ onRequest: (context) => { seen.push(context.meta); } }],
+  });
+  await client.request('{ a }');
+  assert.deepEqual(seen, [undefined]);
+  const meta = { component: 'A' };
+  await client.request('{ a }', undefined, { meta });
+  assert.ok(Object.isFrozen(seen[1]));
+  assert.notEqual(seen[1], meta);
+  assert.deepEqual(seen[1], meta);
+});
+
 test('apiKey refuses what is not a key', () => {
   assert.throws(() => apiKey('secret'), TypeError);
 });

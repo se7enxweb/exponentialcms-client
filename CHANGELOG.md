@@ -2,6 +2,8 @@
 
 ## 1.0.0 (not released yet)
 
+- Added: `RequestOptions.meta`, labels for middleware only (such as the component that asked); middleware sees them
+  as `context.meta` in `onRequest`, `onResponse` and `onError`. They are never sent to the server.
 - Updated: documentation: a guide per topic (getting started, installation, configuration, authentication, errors and
   retries, caching, SSR/SSG/edge, languages, testing, security, performance, troubleshooting, FAQ, upgrading,
   maintainers, glossary), deep dives, an API reference generated from TSDoc with an example for every export, and
