@@ -2,6 +2,9 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: `tagsForEvent()` also returns `p<parent>`, `p<node>` of the event's paths and `dq` for content events, and
+  takes the server's own `purgeTags` (and `objectIds` of a migration summary): subtree lists and search answers are
+  purged too. A `ping` gives no tags. `ContentEvent` has `objectIds` and `purgeTags`.
 - Added: `RequestOptions.meta`, labels for middleware only (such as the component that asked); middleware sees them
   as `context.meta` in `onRequest`, `onResponse` and `onError`. They are never sent to the server.
 - Updated: documentation: a guide per topic (getting started, installation, configuration, authentication, errors and

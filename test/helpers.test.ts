@@ -38,20 +38,31 @@ test('parseCacheTags keeps tags only, once each', () => {
   assert.deepEqual(parseCacheTags(null), []);
 });
 
-test('tagsForEvent names the object, its nodes and their parents', () => {
+test('tagsForEvent names the object, its nodes, their parents, the paths and search answers', () => {
   assert.deepEqual(
     tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], mainNodeId: 868, parentNodeIds: [556] }).sort(),
-    ['c312', 'l556', 'l868', 'pl556'],
+    ['c312', 'dq', 'l556', 'l868', 'p556', 'pl556'],
   );
   assert.deepEqual(tagsForEvent({ event: 'move', objectId: 5, nodeIds: [9], oldParentNodeId: 2, newParentNodeId: 3 }).sort(), [
     'c5',
+    'dq',
     'l2',
     'l3',
     'l9',
+    'p2',
+    'p3',
     'pl2',
     'pl3',
   ]);
+  // the ancestors of a path purge the lists deeper than the children
+  assert.ok(tagsForEvent({ event: 'update', objectId: 7, pathStrings: ['/1/2/89/92/107/'] }).includes('p89'));
+  assert.ok(!tagsForEvent({ event: 'update', objectId: 7, pathStrings: ['/1/2/107/'] }).includes('p1'), 'never the top node');
+  // the server's own tags come first, and only well-formed ones
+  assert.deepEqual(tagsForEvent({ event: 'trash', objectId: 7, purgeTags: ['c7', 'p2', 'dq', '<b>'] }).sort(), ['c7', 'dq', 'p2']);
+  assert.deepEqual(tagsForEvent({ event: 'mutation', objectIds: [8, 9] }).sort(), ['c8', 'c9', 'dq']);
   assert.deepEqual(tagsForEvent({ event: 'clear' }), ['ez-all']);
+  assert.deepEqual(tagsForEvent({ event: 'ping' }), []);
+  assert.deepEqual(tagsForEvent({ event: 'shop.order.paid', objectId: 5 }), ['c5'], 'a package kind: its object, no dq');
 });
 
 test('sdkEventName maps the kinds of the journal', () => {

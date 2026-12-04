@@ -1125,8 +1125,11 @@ parseCacheTags(null);                                 // []
 
 *function*, from `src/cache-tags.ts`
 
-The cache tags to purge for an event: `c<object>`, `l<node>` for its nodes, `pl<parent>` and `l<parent>` for its
-parents (the old and the new one of a move). A `clear` event purges `ez-all`. An event with no ids gives `[]`.
+The cache tags to purge for an event: the server's own `purgeTags` when the event carries them, and from the ids:
+`c<object>` (every answer that showed it, lists included), `l<node>` for its nodes, `pl<parent>`, `l<parent>` and
+`p<parent>` for its parents (the old and the new one of a move), `p<node>` for every node of its paths when known
+(lists deeper than the children name the ancestor they list below), and `dq` (search answers) for every kind that
+changes content. A `clear` event purges `ez-all`; a `ping` nothing. An event with no ids gives what its kind gives.
 
 ```ts declaration
 function tagsForEvent(event: EventIds & { event?: string }): string[];
@@ -1141,9 +1144,9 @@ function tagsForEvent(event: EventIds & { event?: string }): string[];
 ```ts
 import { tagsForEvent } from '@exponentialcms/client';
 
-tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], parentNodeIds: [556] }); // ['c312', 'l868', 'pl556', 'l556']
+tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], parentNodeIds: [556] }); // ['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']
 tagsForEvent({ event: 'clear' });                                                        // ['ez-all']
-for (const tag of tagsForEvent({ objectId: 5 })) revalidateTag(tag);
+for (const tag of tagsForEvent({ event: 'update', objectId: 5 })) revalidateTag(tag);
 ```
 
 ### EventIds
@@ -1161,6 +1164,9 @@ interface EventIds {
     parentNodeIds?: number[] | null;
     oldParentNodeId?: number | null;
     newParentNodeId?: number | null;
+    objectIds?: number[] | null;
+    pathStrings?: string[] | null;
+    purgeTags?: string[] | null;
 }
 ```
 
@@ -1172,6 +1178,9 @@ interface EventIds {
 | `parentNodeIds?` | `number[] \| null` |  |  |
 | `oldParentNodeId?` | `number \| null` |  |  |
 | `newParentNodeId?` | `number \| null` |  |  |
+| `objectIds?` | `number[] \| null` |  | A migration's summary: the objects it changed. |
+| `pathStrings?` | `string[] \| null` |  | The paths of its locations (`/1/2/556/868/`), where known: each node of them gives `p<node>`. |
+| `purgeTags?` | `string[] \| null` |  | The tags the server computed for the event (webhook payloads and subscriptions carry them). |
 
 **Example**
 
@@ -1179,7 +1188,7 @@ interface EventIds {
 import { tagsForEvent, type EventIds } from '@exponentialcms/client';
 
 const moved: EventIds = { objectId: 312, nodeIds: [868], oldParentNodeId: 556, newParentNodeId: 557 };
-tagsForEvent(moved); // ['c312', 'l868', 'pl556', 'l556', 'pl557', 'l557']
+tagsForEvent(moved); // ['c312', 'l868', 'pl556', 'l556', 'p556', 'pl557', 'l557', 'p557']
 ```
 
 ## `src/events.ts`
@@ -1294,6 +1303,8 @@ interface ContentEvent {
     newParentNodeId?: number | null;
     mutation?: string | null;
     migration?: string | null;
+    objectIds?: number[] | null;
+    purgeTags?: string[] | null;
     data?: Record<string, unknown> | null;
 }
 ```
@@ -1317,6 +1328,8 @@ interface ContentEvent {
 | `newParentNodeId?` | `number \| null` |  |  |
 | `mutation?` | `string \| null` |  |  |
 | `migration?` | `string \| null` |  |  |
+| `objectIds?` | `number[] \| null` |  | A migration's summary: the objects it changed. |
+| `purgeTags?` | `string[] \| null` |  | The cache tags the event may have made stale, as the server computes them (Exponential 6.0.15 and later). |
 | `data?` | `Record<string, unknown> \| null` |  |  |
 
 **Example**

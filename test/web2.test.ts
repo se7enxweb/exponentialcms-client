@@ -78,7 +78,7 @@ test('the receiver verifies the exact bytes and limits the body', async () => {
   const ok = await receive(new Request('https://s/', { method: 'POST', body: bytes, headers: { 'X-Exponential-Timestamp': ts, 'X-Exponential-Signature': sig } }));
   // the signature over the raw bytes (BOM included) holds; the decoder drops the BOM for the JSON
   assert.equal(ok.status, 204);
-  assert.deepEqual(seen, [['c7']]);
+  assert.deepEqual(seen, [['c7', 'dq']]);
   const big = await createWebhookReceiver({ secret, invalidate: () => undefined, maxBodyBytes: 10 })(new Request('https://s/', { method: 'POST', body: json }));
   assert.equal(big.status, 413);
   assert.equal(webhookResponse(big).status, 413);

@@ -11,7 +11,7 @@ import { sdkEventName, tagsForEvent } from '@exponentialcms/client';
 
 const event = { id: 'e1', event: 'move', time: '2026-10-30T09:15:02Z', objectId: 312, nodeIds: [868], oldParentNodeId: 556, newParentNodeId: 557 };
 sdkEventName(event.event); // 'node.moved'
-tagsForEvent(event);       // ['c312', 'l868', 'pl556', 'l556', 'pl557', 'l557']
+tagsForEvent(event);       // ['c312', 'l868', 'pl556', 'l556', 'p556', 'pl557', 'l557', 'p557', 'dq']
 ```
 
 ## The flow

@@ -102,6 +102,10 @@ export interface ContentEvent {
   newParentNodeId?: number | null;
   mutation?: string | null;
   migration?: string | null;
+  /** A migration's summary: the objects it changed. */
+  objectIds?: number[] | null;
+  /** The cache tags the event may have made stale, as the server computes them (Exponential 6.0.15 and later). */
+  purgeTags?: string[] | null;
   data?: Record<string, unknown> | null;
 }
 

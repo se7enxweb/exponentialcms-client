@@ -52,23 +52,22 @@ turns an event into the tags to purge:
 
 | Event | Tags |
 |---|---|
-| `publish`, `update`, `hide`, `reveal`, `trash`, `delete` | `c<objectId>`, `l<nodeId>` for each node and the main node, `pl<parent>` and `l<parent>` for each parent |
+| `publish`, `update`, `hide`, `reveal`, `trash`, `delete`, `mutation` | the server's `purgeTags` (Exponential 6.0.15 and later), and from the ids: `c<objectId>`, `l<nodeId>` for each node and the main node, `pl<parent>`, `l<parent>` and `p<parent>` for each parent, `p<node>` for every node of the paths when the event has them, and `dq` |
 | `move` | as above, with both the old and the new parent |
 | `clear` | `ez-all` |
-| an event with no ids | none (the webhook receiver then purges `ez-all`, to be safe) |
+| `ping` | none |
+| an event of a package | `c<objectId>` when it names an object |
 
-Why `l<parent>` too: the parent's page often lists its children, and its own answer was tagged `l<parent>`.
-
-What this does **not** catch: a page that shows content by a search (`dq`) or by a relation the event does not name.
-Tag such pages `dq` and purge `dq` on every event, or give them a short lifetime.
+Why `l<parent>` too: the parent's page often lists its children, and its own answer was tagged `l<parent>`. Why
+`p<...>`: a list deeper than the children (`children(depth: 4)`, `Tag.content`) is tagged with the ancestor it lists
+below; the server's `purgeTags` name every ancestor of the content's paths. Why `dq`: a search may find the changed
+content. Trash and delete events name the locations the object had (the kernel remembers them before removing them).
 
 ```ts
 import { tagsForEvent } from '@exponentialcms/client';
 
-function tagsToPurge(event: Parameters<typeof tagsForEvent>[0]): string[] {
-  const tags = tagsForEvent(event);
-  return event.event === 'clear' ? tags : [...tags, 'dq'];
-}
+const tags = tagsForEvent({ event: 'trash', objectId: 7, nodeIds: [107], parentNodeIds: [2], purgeTags: ['c7', 'l107', 'pl2', 'l2', 'p2', 'dq'] });
+// ['c7', 'l107', 'pl2', 'l2', 'p2', 'dq']
 ```
 
 ## The webhook route

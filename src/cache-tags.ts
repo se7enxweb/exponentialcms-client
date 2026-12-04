@@ -62,7 +62,7 @@ export function parseCacheTags(value: string | null | undefined): string[] {
  * import { tagsForEvent, type EventIds } from '@exponentialcms/client';
  *
  * const moved: EventIds = { objectId: 312, nodeIds: [868], oldParentNodeId: 556, newParentNodeId: 557 };
- * tagsForEvent(moved); // ['c312', 'l868', 'pl556', 'l556', 'pl557', 'l557']
+ * tagsForEvent(moved); // ['c312', 'l868', 'pl556', 'l556', 'p556', 'pl557', 'l557', 'p557']
  * ```
  */
 export interface EventIds {
@@ -72,11 +72,23 @@ export interface EventIds {
   parentNodeIds?: number[] | null;
   oldParentNodeId?: number | null;
   newParentNodeId?: number | null;
+  /** A migration's summary: the objects it changed. */
+  objectIds?: number[] | null;
+  /** The paths of its locations (`/1/2/556/868/`), where known: each node of them gives `p<node>`. */
+  pathStrings?: string[] | null;
+  /** The tags the server computed for the event (webhook payloads and subscriptions carry them). */
+  purgeTags?: string[] | null;
 }
 
+/** The kinds of the journal that change content: they may also have changed search answers (`dq`). */
+const CONTENT_KINDS = new Set(['publish', 'update', 'trash', 'delete', 'move', 'hide', 'reveal', 'mutation']);
+
 /**
- * The cache tags to purge for an event: `c<object>`, `l<node>` for its nodes, `pl<parent>` and `l<parent>` for its
- * parents (the old and the new one of a move). A `clear` event purges `ez-all`. An event with no ids gives `[]`.
+ * The cache tags to purge for an event: the server's own `purgeTags` when the event carries them, and from the ids:
+ * `c<object>` (every answer that showed it, lists included), `l<node>` for its nodes, `pl<parent>`, `l<parent>` and
+ * `p<parent>` for its parents (the old and the new one of a move), `p<node>` for every node of its paths when known
+ * (lists deeper than the children name the ancestor they list below), and `dq` (search answers) for every kind that
+ * changes content. A `clear` event purges `ez-all`; a `ping` nothing. An event with no ids gives what its kind gives.
  *
  * @param event - The event (its `event` kind and ids).
  *
@@ -84,18 +96,28 @@ export interface EventIds {
  * ```ts
  * import { tagsForEvent } from '@exponentialcms/client';
  *
- * tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], parentNodeIds: [556] }); // ['c312', 'l868', 'pl556', 'l556']
+ * tagsForEvent({ event: 'publish', objectId: 312, nodeIds: [868], parentNodeIds: [556] }); // ['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']
  * tagsForEvent({ event: 'clear' });                                                        // ['ez-all']
- * for (const tag of tagsForEvent({ objectId: 5 })) revalidateTag(tag);
+ * for (const tag of tagsForEvent({ event: 'update', objectId: 5 })) revalidateTag(tag);
  * ```
  */
 export function tagsForEvent(event: EventIds & { event?: string }): string[] {
   if (event.event === 'clear') {
     return ['ez-all'];
   }
+  if (event.event === 'ping') {
+    return [];
+  }
   const tags = new Set<string>();
-  if (typeof event.objectId === 'number' && event.objectId > 0) {
-    tags.add(`c${event.objectId}`);
+  for (const tag of event.purgeTags ?? []) {
+    if (typeof tag === 'string' && TAG.test(tag)) {
+      tags.add(tag);
+    }
+  }
+  for (const id of [...(typeof event.objectId === 'number' ? [event.objectId] : []), ...(event.objectIds ?? [])]) {
+    if (id > 0) {
+      tags.add(`c${id}`);
+    }
   }
   const nodes = [...(event.nodeIds ?? []), ...(typeof event.mainNodeId === 'number' ? [event.mainNodeId] : [])];
   for (const node of nodes) {
@@ -112,7 +134,18 @@ export function tagsForEvent(event: EventIds & { event?: string }): string[] {
     if (parent > 0) {
       tags.add(`pl${parent}`);
       tags.add(`l${parent}`);
+      tags.add(`p${parent}`);
     }
+  }
+  for (const path of event.pathStrings ?? []) {
+    for (const part of String(path).split('/')) {
+      if (/^\d+$/.test(part) && Number(part) > 1) {
+        tags.add(`p${Number(part)}`);
+      }
+    }
+  }
+  if (event.event !== undefined && CONTENT_KINDS.has(event.event)) {
+    tags.add('dq');
   }
   return [...tags];
 }

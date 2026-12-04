@@ -27,7 +27,7 @@ test('the receiver hands the tags of an event to the cache, once per delivery', 
   fail = false;
   const ok = await receive(await request({ event: 'publish', objectId: 3, nodeIds: [4], parentNodeIds: [2] }, 'd1'));
   assert.equal(ok.status, 204);
-  assert.deepEqual(dropped[0]?.sort(), ['a:c3', 'a:l2', 'a:l4', 'a:pl2']);
+  assert.deepEqual(dropped[0]?.sort(), ['a:c3', 'a:dq', 'a:l2', 'a:l4', 'a:p2', 'a:pl2']);
   assert.deepEqual(await receive(await request({ event: 'publish', objectId: 3 }, 'd1')), { status: 200, duplicate: true });
   assert.deepEqual(await receive(await request({ event: 'publish', objectId: 3 }, 'd2', 'wrong')), { status: 401, reason: 'bad_signature' });
   assert.equal(webhookResponse({ status: 401, reason: 'bad_signature' }).status, 401);
