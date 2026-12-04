@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCacheTags, BodyTooLargeError, createWebhookReceiver, isPrivateCacheControl, makePrivate, readBodyLimited, signWebhook, webhookResponse } from '../src/index.js';
+import { applyCacheTags, BodyTooLargeError, imageAttributes, createWebhookReceiver, isPrivateCacheControl, makePrivate, readBodyLimited, signWebhook, webhookResponse } from '../src/index.js';
 
 test('readBodyLimited refuses large bodies, declared or streamed', async () => {
   assert.deepEqual([...(await readBodyLimited(new Request('https://s/', { method: 'POST', body: 'abc' }), 3))], [97, 98, 99]);
@@ -96,4 +96,9 @@ test('review: Content-Length is read only when it is a plain number; invalid UTF
     new Request('https://s/', { method: 'POST', body: bytes, headers: { 'X-Exponential-Timestamp': ts, 'X-Exponential-Signature': sig } }),
   );
   assert.equal(out.status, 400);
+});
+
+test('imageAttributes keeps only positive integer sizes', () => {
+  const attrs = imageAttributes({ variations: [{ alias: 'a', url: '/a', width: '1" onload="x' as unknown as number, height: -2 }] }, 'a');
+  assert.deepEqual(attrs, { src: '/a', alt: '' });
 });

@@ -102,8 +102,9 @@ export function imageAttributes(
     .join(', ');
   // options.alt is the fallback for an image without alternative text (an empty alt counts as none)
   const out: ImageAttributes = { src, alt: image?.alt || options.alt || '' };
-  if (main.width) out.width = main.width;
-  if (main.height) out.height = main.height;
+  // sizes go into HTML attributes: positive integers only, whatever the server sent
+  if (Number.isInteger(main.width) && (main.width as number) > 0) out.width = main.width as number;
+  if (Number.isInteger(main.height) && (main.height as number) > 0) out.height = main.height as number;
   if (srcset) {
     out.srcset = srcset;
     if (options.sizes) out.sizes = options.sizes;
