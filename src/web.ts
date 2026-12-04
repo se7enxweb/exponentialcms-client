@@ -1,0 +1,223 @@
+/**
+ * Helpers for the web routes and pages of any framework that hands a route a Web Request (React Router, SolidStart,
+ * Qwik City, Fresh, Hono, Cloudflare Workers, Deno Deploy ...): the draft preview route, safe redirects and image
+ * addresses, and the cache-tag headers of the common CDNs.
+ *
+ *   // a preview route: /api/preview?token=<preview token>&to=/path
+ *   export const GET = createPreviewHandler({ client });
+ *   // a page: the draft while the cookie is there
+ *   const token = previewTokenFromRequest(request);
+ */
+
+import type { ExponentialClient } from './client.js';
+
+export const PREVIEW_COOKIE = 'exp_preview';
+
+const TOKEN = /^[\w.-]{1,4096}$/;
+
+/**
+ * A path on this site to go to: absolute paths only, never another host. Control characters and backslashes are
+ * refused (browsers drop the one and read the other as a slash, which turns /\t/evil.com into another host), and dot
+ * segments are resolved first (/..//evil.com is //evil.com).
+ */
+export function safeRedirectPath(to: string | null | undefined): string {
+  // eslint-disable-next-line no-control-regex -- control characters are what is refused here
+  if (!to || !to.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(to)) {
+    return '/';
+  }
+  const base = 'https://same.invalid';
+  let url: URL;
+  try {
+    url = new URL(to, base);
+  } catch {
+    return '/';
+  }
+  if (url.origin !== base) {
+    return '/';
+  }
+  const out = url.pathname + url.search + url.hash;
+  return out.startsWith('//') || out.startsWith('/\\') ? '/' : out;
+}
+
+/** An image address that is safe in src: http(s) or a path on the site; anything else (javascript:, data:) is not. */
+export function safeImageUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  // eslint-disable-next-line no-control-regex -- control characters hide a scheme from naive checks
+  const probe = trimmed.replace(/[\u0000- \u007f]+/g, '').toLowerCase();
+  if (/^https?:\/\//.test(probe)) return trimmed;
+  if (/^[a-z][a-z0-9+.-]*:/.test(probe) || probe.replace(/\\/g, '/').startsWith('//')) return null;
+  return trimmed;
+}
+
+/** The fields of an Image (GraphQL) the image helpers read: ask for variations(aliases: [...]) and alt. */
+export interface ImageValueLike {
+  alt?: string | null;
+  variations?: { alias: string; url: string | null; width: number | null; height: number | null }[] | null;
+}
+
+export interface ImageAttributes {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  srcset?: string;
+  sizes?: string;
+}
+
+/**
+ * The attributes of an <img> of an image alias, with a srcset of other aliases by width; null when the alias was not
+ * asked for or its address is not safe. Every framework's image component of this SDK is built on it.
+ */
+export function imageAttributes(
+  image: ImageValueLike | null | undefined,
+  alias: string,
+  options: { srcSetAliases?: string[]; sizes?: string; alt?: string } = {},
+): ImageAttributes | null {
+  const variations = image?.variations ?? [];
+  const main = variations.find((v) => v.alias === alias);
+  const src = safeImageUrl(main?.url);
+  if (!main || src === null) {
+    return null;
+  }
+  const srcset = (options.srcSetAliases ?? [])
+    .map((name) => variations.find((v) => v.alias === name))
+    .filter((v): v is { alias: string; url: string; width: number; height: number | null } =>
+      Boolean(v?.url && v.width && safeImageUrl(v.url) !== null && !/[\s,]/.test(v.url.trim())),
+    )
+    .map((v) => `${v.url.trim()} ${v.width}w`)
+    .join(', ');
+  const out: ImageAttributes = { src, alt: image?.alt ?? options.alt ?? '' };
+  if (main.width) out.width = main.width;
+  if (main.height) out.height = main.height;
+  if (srcset) {
+    out.srcset = srcset;
+    if (options.sizes) out.sizes = options.sizes;
+  }
+  return out;
+}
+
+/** A cookie of a Cookie header, or undefined. */
+export function readCookie(header: string | null | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+/** The preview token of a request's cookie, or undefined; only a well-formed token is returned. */
+export function previewTokenFromRequest(request: { headers: Headers }, cookieName = PREVIEW_COOKIE): string | undefined {
+  const token = readCookie(request.headers.get('Cookie'), cookieName);
+  return token && TOKEN.test(token) ? token : undefined;
+}
+
+export interface PreviewHandlerOptions {
+  /** Checks the token: a client of the site (a preview needs no sign-in). */
+  client: Pick<ExponentialClient, 'request'>;
+  /** Seconds the cookie lives (default 600; the token's own expiry still applies). */
+  maxAgeSeconds?: number;
+  /** The cookie name (default exp_preview). */
+  cookieName?: string;
+  /** The Secure flag of the cookie (default: when the request is https; set true behind a proxy that ends TLS). */
+  secure?: boolean;
+  /** The cookie's Path (default /). */
+  path?: string;
+}
+
+/**
+ * The GET handler of a preview route: checks the token with the site, keeps it in an HttpOnly cookie and redirects to
+ * the page (only a path of this site). The token comes from the mutation createPreviewToken (@exponentialcms/write).
+ * Every answer is Cache-Control: no-store.
+ */
+export function createPreviewHandler(options: PreviewHandlerOptions): (request: Request) => Promise<Response> {
+  const cookie = options.cookieName ?? PREVIEW_COOKIE;
+  if (!/^[\w-]+$/.test(cookie)) {
+    throw new TypeError('the cookie name may hold letters, digits, _ and - only');
+  }
+  const path = options.path ?? '/';
+  if (!/^\/[\w./-]*$/.test(path)) {
+    throw new TypeError('the cookie path is an absolute path of letters, digits, _ . / and -');
+  }
+  const refuse = (text: string, status: number) =>
+    new Response(text, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' } });
+  const maxAge = Math.max(1, Math.floor(options.maxAgeSeconds ?? 600));
+  return async (request) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return refuse('GET only', 405);
+    }
+    const url = new URL(request.url);
+    const token = url.searchParams.get('token');
+    if (!token || !TOKEN.test(token)) {
+      return refuse('a preview token is needed', 400);
+    }
+    try {
+      const data = await options.client.request<{ preview: { id: number } | null }>(
+        'query ExponentialPreviewCheck($token: String!) { preview(token: $token) { id } }',
+        { token },
+      );
+      if (!data.preview) {
+        return refuse('the preview token is not valid', 401);
+      }
+    } catch {
+      return refuse('the preview token is not valid or has expired', 401);
+    }
+    const secure = (options.secure ?? url.protocol === 'https:') ? '; Secure' : '';
+    return new Response(null, {
+      status: 307,
+      headers: {
+        Location: safeRedirectPath(url.searchParams.get('to')),
+        'Set-Cookie': `${cookie}=${token}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  };
+}
+
+/** The GET handler that ends a preview: drops the cookie and redirects (only a path of this site). */
+export function createPreviewExitHandler(options: { cookieName?: string; path?: string } = {}): (request: Request) => Response {
+  const cookie = options.cookieName ?? PREVIEW_COOKIE;
+  if (!/^[\w-]+$/.test(cookie)) {
+    throw new TypeError('the cookie name may hold letters, digits, _ and - only');
+  }
+  const path = options.path ?? '/';
+  if (!/^\/[\w./-]*$/.test(path)) {
+    throw new TypeError('the cookie path is an absolute path of letters, digits, _ . / and -');
+  }
+  return (request) =>
+    new Response(null, {
+      status: 307,
+      headers: {
+        Location: safeRedirectPath(new URL(request.url).searchParams.get('to')),
+        'Set-Cookie': `${cookie}=; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=0`,
+        'Cache-Control': 'no-store',
+      },
+    });
+}
+
+/** The CDNs whose tag header is known: Cloudflare Cache-Tag, Fastly Surrogate-Key, Netlify-Cache-Tag, Akamai Edge-Cache-Tag. */
+export type CdnName = 'cloudflare' | 'fastly' | 'netlify' | 'akamai' | 'exponential';
+
+const CDN_HEADERS: Record<CdnName, { name: string; separator: string }> = {
+  cloudflare: { name: 'Cache-Tag', separator: ',' },
+  fastly: { name: 'Surrogate-Key', separator: ' ' },
+  netlify: { name: 'Netlify-Cache-Tag', separator: ',' },
+  akamai: { name: 'Edge-Cache-Tag', separator: ',' },
+  exponential: { name: 'X-Exponential-Cache-Tags', separator: ' ' },
+};
+
+const CDN_TAG = /^[A-Za-z0-9_.-]{1,200}$/;
+
+/**
+ * The header that tags a page in a CDN, from the cache tags of the answers it shows (ClientResult.cacheTags), each
+ * with an optional prefix (several sites in one CDN zone). Tags that are not plain names are left out; an empty list
+ * gives no header.
+ */
+export function cdnCacheTagHeaders(tags: Iterable<string>, cdn: CdnName = 'exponential', prefix = ''): Record<string, string> {
+  const { name, separator } = CDN_HEADERS[cdn];
+  const out = [...new Set([...tags].map((t) => prefix + t))].filter((t) => CDN_TAG.test(t));
+  return out.length === 0 ? {} : { [name]: out.join(separator) };
+}

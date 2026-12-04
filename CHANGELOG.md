@@ -2,6 +2,8 @@
 
 ## 0.1.0 (not released yet)
 
+- Added: web route helpers: `createPreviewHandler()`, `createPreviewExitHandler()`, `previewTokenFromRequest()`, `safeRedirectPath()`,
+  `safeImageUrl()`, `imageAttributes()`, `cdnCacheTagHeaders()` (Cloudflare, Fastly, Netlify, Akamai).
 - Added: `createClient()` with siteaccesses (`X-Siteaccess`), API keys, OAuth bearer tokens with refresh on 401,
   timeouts, `AbortSignal`, retries with backoff that honor `Retry-After` (queries only, unless asked), middleware.
 - Added: `execute()` returns the data with the cache tags, schema hash, request id, response cache state and rate

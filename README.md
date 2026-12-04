@@ -120,6 +120,31 @@ export async function POST(request: Request) {
 }
 ```
 
+## Web routes, images and CDN tags
+
+For frameworks that hand a route a Web Request (React Router, SolidStart, Qwik City, Fresh, Hono, Workers):
+
+```ts
+import { createPreviewHandler, createPreviewExitHandler, previewTokenFromRequest, cdnCacheTagHeaders, imageAttributes } from '@exponentialcms/client';
+
+export const preview = createPreviewHandler({ client });       // GET /api/preview?token=...&to=/path
+export const exitPreview = createPreviewExitHandler();          // GET /api/preview/exit?to=/path
+const token = previewTokenFromRequest(request);                 // the draft while the cookie is there
+
+const result = await client.execute(PAGE_QUERY);
+const headers = cdnCacheTagHeaders(result.cacheTags, 'cloudflare'); // { 'Cache-Tag': 'c12,l70,...' }
+const img = imageAttributes(article.image, 'medium', { srcSetAliases: ['medium', 'large'], sizes: '50vw' });
+```
+
+| Helper | What it does |
+|---|---|
+| `createPreviewHandler({ client })` | checks a preview token with the site, keeps it in an HttpOnly cookie, redirects to a path of this site only; `no-store` |
+| `createPreviewExitHandler()` | drops the cookie and redirects |
+| `previewTokenFromRequest(request)`, `readCookie(header, name)` | the token of the cookie (well-formed tokens only) |
+| `safeRedirectPath(to)` | a path on this site, never another host (dot segments, backslashes and control characters refused) |
+| `safeImageUrl(url)`, `imageAttributes(image, alias, options)` | `<img>` attributes of an image alias with a srcset; `javascript:` and `data:` never pass |
+| `cdnCacheTagHeaders(tags, cdn, prefix?)` | `Cache-Tag` (Cloudflare), `Surrogate-Key` (Fastly), `Netlify-Cache-Tag`, `Edge-Cache-Tag` (Akamai), or `X-Exponential-Cache-Tags` |
+
 ## Persisted queries
 
 ```ts
