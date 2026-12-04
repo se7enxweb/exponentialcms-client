@@ -128,8 +128,9 @@ about 750 ms of waiting plus three timeouts.
 
 A **mutation** is sent once. A mutation that timed out may still have run on the server, and running it twice could
 create two objects. Set `retryMutations: true` only when every mutation you send is idempotent (for example
-`publishDraft` of a fixed version, or `createContent` with a fixed `remoteId`, which the server refuses the second
-time).
+`publishDraft` of a fixed version, or `createContent` with a fixed `remoteId`: the server refuses a remote id that is
+already taken with `BAD_USER_INPUT` ("The remote id ... is taken."), so a retried create cannot make a second object.
+Your code must then treat that error on a retry as "already created").
 
 A 401 is a separate path: see [authentication.md](authentication.md#refresh-after-a-401).
 
