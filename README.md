@@ -7,6 +7,24 @@ dependencies.
 
 > Status: 1.0.0, not published to npm yet. Install from GitHub until then (see [installation](docs/installation.md)).
 
+## 5-minute Hello World
+
+Exponential 6 with Velocity in a container, a React or Vue app on Vite, a typed query on the page:
+
+```sh
+# 1. Exponential 6 (Velocity, SQLite) in Docker, the GraphQL API switched on; prints the .env lines
+npx github:se7enxweb/create-exponentialcms server
+
+# 2. The app (--framework react or vue); --sdk-source github until the packages are on npm
+npx github:se7enxweb/create-exponentialcms my-site --sdk-source github --framework react --url http://localhost:8080 --siteaccess site --yes
+
+# 3. Run it, then open http://localhost:5173
+cd my-site && npm install && npm run dev
+```
+
+The page shows the name of the site's front page and the content below it. The whole walk-through, React and Vue side
+by side, with troubleshooting: [create-exponentialcms getting started](https://github.com/se7enxweb/create-exponentialcms/blob/main/docs/getting-started.md).
+
 ## 30-second quick start
 
 ```bash
