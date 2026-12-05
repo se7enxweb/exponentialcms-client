@@ -231,7 +231,8 @@ export async function signWebhook(secret: string, timestamp: string, body: strin
 /**
  * Checks a webhook request: a timestamp at most `toleranceSeconds` (300) from now, and the HMAC-SHA-256 signature
  * over `<timestamp>.<body>`, compared in constant time. Refuse the request with 401 unless `ok`. Pass the raw body:
- * a body parsed and serialized again has other bytes and fails.
+ * a body parsed and serialized again has other bytes and fails. After a rotation with a grace period the header holds
+ * two signatures (`sha256=<new>, sha256=<old>`); either one matching the secret is enough.
  *
  * @param options - See {@link VerifyWebhookOptions}.
  *
@@ -263,5 +264,13 @@ export async function verifyWebhook(options: VerifyWebhookOptions): Promise<Webh
     return { ok: false, reason: 'stale_timestamp' };
   }
   const expected = await signWebhook(secret, timestamp, body);
-  return constantTimeEqual(expected, signature.trim().toLowerCase()) ? { ok: true } : { ok: false, reason: 'bad_signature' };
+  // During the grace period of a secret rotation the header carries two signatures, comma separated (the new
+  // secret's first): the request is valid when one of them matches this receiver's secret.
+  let match = false;
+  for (const given of signature.split(',')) {
+    if (constantTimeEqual(expected, given.trim().toLowerCase())) {
+      match = true;
+    }
+  }
+  return match ? { ok: true } : { ok: false, reason: 'bad_signature' };
 }

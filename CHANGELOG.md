@@ -2,6 +2,9 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: `verifyWebhook()` (and so `createWebhookReceiver()`) accepts a signature header with two values
+  (`sha256=<new>, sha256=<old>`), as the server sends during the grace period of a secret rotation; either one matching
+  the secret is enough.
 - Updated: `tagsForEvent()` also returns `p<parent>`, `p<node>` of the event's paths and `dq` for content events, and
   takes the server's own `purgeTags` (and `objectIds` of a migration summary): subtree lists and search answers are
   purged too. A `ping` gives no tags. `ContentEvent` has `objectIds` and `purgeTags`.

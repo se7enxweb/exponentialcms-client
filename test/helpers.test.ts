@@ -210,6 +210,15 @@ test('a stream that drops in the middle is opened again with Last-Event-ID', asy
   assert.equal(headers[1]?.['Last-Event-ID'], '7.1');
 });
 
+test('during a rotation grace period either of two signatures is enough', async () => {
+  const fresh = await signWebhook('new', '100', 'b');
+  const old = await signWebhook('old', '100', 'b');
+  const header = `${fresh}, ${old}`;
+  assert.deepEqual(await verifyWebhook({ secret: 'new', timestamp: '100', signature: header, body: 'b', now: 100_000 }), { ok: true });
+  assert.deepEqual(await verifyWebhook({ secret: 'old', timestamp: '100', signature: header, body: 'b', now: 100_000 }), { ok: true });
+  assert.deepEqual(await verifyWebhook({ secret: 'other', timestamp: '100', signature: header, body: 'b', now: 100_000 }), { ok: false, reason: 'bad_signature' });
+});
+
 test('an upper-case signature is the same signature', async () => {
   const sig = await signWebhook('s', '100', 'b');
   assert.deepEqual(await verifyWebhook({ secret: 's', timestamp: '100', signature: sig.toUpperCase().replace('SHA256=', 'sha256='), body: 'b', now: 100_000 }), { ok: true });
