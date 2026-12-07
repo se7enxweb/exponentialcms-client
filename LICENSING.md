@@ -1,16 +1,24 @@
-@exponentialcms/client: license
+# Licensing
 
 Copyright (c) 2026 7x (se7enx.com)
 Copyright (C) Exponential Foundation and 7x
 
-This software is available under ONE of the following three licenses, at your choice:
+@exponentialcms/client is available under one of three licenses, at your choice:
 
-  1. the GNU General Public License, version 2, or (at your option) any later version
-     (GPL-2.0-or-later): see LICENSE-GPL-2.0-or-later;
-  2. the GNU Lesser General Public License, version 2.1, or (at your option) any later version
-     (LGPL-2.1-or-later): see LICENSE-LGPL-2.1-or-later;
-  3. the MIT License (MIT): see LICENSE-MIT.
+| SPDX identifier | License | Text |
+|---|---|---|
+| `MIT` | the MIT License | [LICENSE-MIT](LICENSE-MIT) |
+| `LGPL-2.1-or-later` | the GNU Lesser General Public License, version 2.1, or (at your option) any later version | [LICENSE-LGPL-2.1-or-later](LICENSE-LGPL-2.1-or-later) |
+| `GPL-2.0-or-later` | the GNU General Public License, version 2, or (at your option) any later version | [LICENSE-GPL-2.0-or-later](LICENSE-GPL-2.0-or-later) |
 
-SPDX-License-Identifier: (GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT)
+The SPDX license expression, as `package.json` states it:
 
-Pick the license that fits your project; you then follow that license only.
+```text
+SPDX-License-Identifier: MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later
+```
+
+Pick the license that fits your project; you then follow that license only. The same texts are in
+[LICENSES/](LICENSES/), named by their SPDX identifiers, and [REUSE.toml](REUSE.toml) applies the expression to
+every file of the repository ([REUSE](https://reuse.software/) 3.3).
+
+Contributions are accepted under the same three licenses (see [CONTRIBUTING.md](CONTRIBUTING.md)).
