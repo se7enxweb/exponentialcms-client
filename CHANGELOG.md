@@ -1,7 +1,20 @@
 # Changelog
 
-## 1.0.0 (not released yet)
+## Unreleased
 
+The first release on npm. The GitHub tag v1.0.0 marks an earlier state of this work and was never published
+to npm; everything since the start of the package is listed here.
+
+- Updated: The license expression is `MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later`, in that order everywhere.
+  LICENSING.md explains the choice, the texts are in the root (LICENSE-*) and in LICENSES/ with REUSE.toml, so
+  GitHub and npm both detect the licenses.
+- Added: CONTRIBUTING.md, and the release workflow: a tag `v<version>` on main publishes the package to npm with
+  provenance after the release gates (metadata, license, docs, npm pack contents, publint, Are the types wrong?).
+- Updated: The client calls fetch as a plain function, so requests work in workerd (Cloudflare Workers), which
+  refused the method call with Illegal invocation; `readEventStream()` yields no event after its signal aborted, even
+  from a chunk that holds several (Bun).
+- Added: runtime cases (`test/runtime/cases.mjs`) that CI runs in Node.js, Bun, Deno and workerd: multipart File
+  and Blob uploads, timeouts and AbortSignal, Server-Sent Events resumed with Last-Event-ID.
 - Updated: `verifyWebhook()` (and so `createWebhookReceiver()`) accepts a signature header with two values
   (`sha256=<new>, sha256=<old>`), as the server sends during the grace period of a secret rotation; either one matching
   the secret is enough.
