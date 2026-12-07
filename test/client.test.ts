@@ -308,3 +308,26 @@ test('a request without files stays JSON, a date keeps its JSON form', async () 
   assert.equal(typeof calls[0]?.init.body, 'string');
   assert.equal(JSON.parse(String(calls[0]?.init.body)).variables.d, '2026-12-03T10:00:00.000Z');
 });
+
+test('options.fetch is called as a plain function, never with the client as this (workerd refuses that)', async () => {
+  const seen: unknown[] = [];
+  const strictFetch = function (this: unknown, _input: string, _init: RequestInit): Promise<Response> {
+    seen.push(this);
+    return Promise.resolve(new Response(JSON.stringify({ data: { ok: true } }), { headers: { 'Content-Type': 'application/json' } }));
+  };
+  const client = createClient({ url: 'https://www.example.com', fetch: strictFetch });
+  await client.request('{ ok }');
+  assert.deepEqual(seen, [undefined]);
+});
+
+test('readEventStream yields nothing after its signal aborts, even from a chunk that holds several events', async () => {
+  const { readEventStream } = await import('../src/index.js');
+  const controller = new AbortController();
+  const body = new Response('id: 1\nevent: next\ndata: {}\n\nid: 2\nevent: next\ndata: {}\n\nid: 3\nevent: next\ndata: {}\n\n').body!;
+  const ids: (string | undefined)[] = [];
+  for await (const event of readEventStream(body, controller.signal)) {
+    ids.push(event.id);
+    controller.abort();
+  }
+  assert.deepEqual(ids, ['1']);
+});

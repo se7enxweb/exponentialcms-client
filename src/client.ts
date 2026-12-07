@@ -417,7 +417,9 @@ export class ExponentialClient {
     if (!fetchImpl) {
       throw new TypeError('No fetch: pass options.fetch on a runtime without a global fetch');
     }
-    this.fetchImpl = fetchImpl;
+    // called as a plain function, never as a method of the client: workerd (Cloudflare Workers) refuses a fetch
+    // called with another `this` ("Illegal invocation"), and so does a runtime's own fetch passed as options.fetch
+    this.fetchImpl = (input, init) => fetchImpl(input, init);
   }
 
   /** A copy of the client with other options (another siteaccess, other credentials). */

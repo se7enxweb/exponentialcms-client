@@ -118,6 +118,10 @@ export async function* readEventStream(body: ReadableStream<Uint8Array>, signal?
         buffer = buffer.slice(newline + (buffer.startsWith('\r\n', newline) ? 2 : 1));
         if (line === '') {
           if (data.length > 0 || event !== '') {
+            // a chunk may hold several events (Bun delivers them together): none is yielded after the abort
+            if (signal?.aborted) {
+              return;
+            }
             yield { event: event || 'message', data: data.join('\n'), id };
           }
           event = '';
