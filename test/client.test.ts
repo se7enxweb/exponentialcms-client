@@ -311,8 +311,9 @@ test('a request without files stays JSON, a date keeps its JSON form', async () 
 
 test('options.fetch is called as a plain function, never with the client as this (workerd refuses that)', async () => {
   const seen: unknown[] = [];
-  const strictFetch = function (this: unknown, _input: string, _init: RequestInit): Promise<Response> {
+  const strictFetch = function (this: unknown, input: string, init: RequestInit): Promise<Response> {
     seen.push(this);
+    assert.ok(input && init);
     return Promise.resolve(new Response(JSON.stringify({ data: { ok: true } }), { headers: { 'Content-Type': 'application/json' } }));
   };
   const client = createClient({ url: 'https://www.example.com', fetch: strictFetch });
@@ -323,7 +324,8 @@ test('options.fetch is called as a plain function, never with the client as this
 test('readEventStream yields nothing after its signal aborts, even from a chunk that holds several events', async () => {
   const { readEventStream } = await import('../src/index.js');
   const controller = new AbortController();
-  const body = new Response('id: 1\nevent: next\ndata: {}\n\nid: 2\nevent: next\ndata: {}\n\nid: 3\nevent: next\ndata: {}\n\n').body!;
+  const body = new Response('id: 1\nevent: next\ndata: {}\n\nid: 2\nevent: next\ndata: {}\n\nid: 3\nevent: next\ndata: {}\n\n').body;
+  assert.ok(body);
   const ids: (string | undefined)[] = [];
   for await (const event of readEventStream(body, controller.signal)) {
     ids.push(event.id);
