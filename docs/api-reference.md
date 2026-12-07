@@ -1251,7 +1251,8 @@ const signature = await signWebhook('the-secret', timestamp, body); // 'sha256=.
 
 Checks a webhook request: a timestamp at most `toleranceSeconds` (300) from now, and the HMAC-SHA-256 signature
 over `<timestamp>.<body>`, compared in constant time. Refuse the request with 401 unless `ok`. Pass the raw body:
-a body parsed and serialized again has other bytes and fails.
+a body parsed and serialized again has other bytes and fails. After a rotation with a grace period the header holds
+two signatures (`sha256=<new>, sha256=<old>`); either one matching the secret is enough.
 
 ```ts declaration
 async function verifyWebhook(options: VerifyWebhookOptions): Promise<WebhookVerification>;
