@@ -41,9 +41,9 @@ Pin a commit for reproducible builds: `github:se7enxweb/exponentialcms-client#<c
 | Runtime | Version | Tested in CI | Notes |
 |---|---|---|---|
 | Node.js | 20, 22, 24 | yes, every push | global `fetch`, `FormData`, `Blob`, Web Crypto are built in |
-| Bun | current | no | uses only standard Web APIs, which Bun provides |
-| Deno | 2.x | no | `import { createClient } from 'npm:@exponentialcms/client'` |
-| Cloudflare Workers | current compatibility date | no | no Node API is used; see [rendering-ssr-ssg-edge.md](rendering-ssr-ssg-edge.md) |
+| Bun | 1.x | yes, runtime cases (Bun 1.4) | uses only standard Web APIs, which Bun provides |
+| Deno | 2.x | yes, runtime cases (Deno 2.9) | `import { createClient } from 'npm:@exponentialcms/client'` |
+| Cloudflare Workers | current compatibility date | yes, runtime cases in workerd (Miniflare) | no Node API is used; see [rendering-ssr-ssg-edge.md](rendering-ssr-ssg-edge.md) |
 | Vercel / Netlify edge functions, Deno Deploy | current | no | as Workers |
 | Browsers | current Chrome, Edge, Firefox, Safari | no | needs CORS on the site; never ship a personal API key |
 | React Native / Expo | current | no | uses the platform's `fetch`; pass `fetch` if you wrap it |

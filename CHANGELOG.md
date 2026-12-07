@@ -15,6 +15,11 @@ to npm; everything since the start of the package is listed here.
   from a chunk that holds several (Bun).
 - Added: runtime cases (`test/runtime/cases.mjs`) that CI runs in Node.js, Bun, Deno and workerd: multipart File
   and Blob uploads, timeouts and AbortSignal, Server-Sent Events resumed with Last-Event-ID.
+- Updated: CI runs the runtime cases in Node.js, Bun, Deno and workerd on every push, and the release gates block a
+  failing run. The live case asks for the root node with `node(id: 2)`, the argument a real site accepts.
+- Updated: The README follows the common layout of the @exponentialcms packages (install, quick start, API
+  reference, configuration, errors, runtime compatibility with what CI really runs, security, related packages);
+  docs/api-reference.md is regenerated from the current source.
 - Updated: `verifyWebhook()` (and so `createWebhookReceiver()`) accepts a signature header with two values
   (`sha256=<new>, sha256=<old>`), as the server sends during the grace period of a secret rotation; either one matching
   the secret is enough.
