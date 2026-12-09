@@ -11,9 +11,6 @@ TypeScript types, no runtime dependencies.
 
 ## Install
 
-> Not on npm yet: until the first release, install from GitHub with
-> `npm i github:se7enxweb/exponentialcms-client` (see [installation](docs/installation.md)).
-
 ```bash
 npm i @exponentialcms/client
 ```
